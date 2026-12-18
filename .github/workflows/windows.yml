@@ -1,8 +1,8 @@
-name: Windows build
+name: GH1 Windows preview checks
 on:
   push:
-    branches: [main]
-    tags: ['v*']
+    branches: [v3-2-preview]
+
   pull_request:
   workflow_dispatch:
 permissions:
@@ -34,13 +34,3 @@ jobs:
         run: ./build-package.ps1
       - name: Verify packaged bytes and checksums
         run: ./tests/Packaging/Archive.Tests.ps1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: GHErrorAssistant-3.1.0-windows
-          path: artifacts/GHErrorAssistant-3.1.0-windows.zip
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: test-results
-          path: TestResults/*.trx

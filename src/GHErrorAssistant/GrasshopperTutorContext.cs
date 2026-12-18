@@ -11,7 +11,7 @@ namespace GHErrorAssistant
 {
     internal static class GrasshopperTutorContext
     {
-        // Capture only type/count/reference facts; never ask Grasshopper to solve or load geometry.
+        // Capture bounded scalar facts; never ask Grasshopper to solve or load geometry.
         internal static TutorContext Capture(IGH_DocumentObject root, Guid focus)
         {
             var c = new TutorContext { Component = root.Name + (root.NickName == root.Name ? "" : " (" + root.NickName + ")"), OwnerId = root.InstanceGuid, ComponentType = root.GetType().FullName, Description = root.Description };
@@ -23,6 +23,13 @@ namespace GHErrorAssistant
                 if (component != null)
                 {
                     var inputs = component.Params.Input.Take(32).ToList();
+                    c.Boundary = GrasshopperBoundary.Capture(component);
+                    if (c.Boundary == null)
+                    {
+                        c.Geometry = GrasshopperGeometry.Capture(component);
+                        c.Geometry.Operation = GeometryInspection.Identify(component.ComponentGuid, component.GetType().Assembly.GetName().Name);
+                        if (c.Geometry.Partial && c.Geometry.Facts.Count > 0) c.InspectionPartial = true;
+                    }
                     c.InputDescriptions.AddRange(inputs.Take(8).Select(p => p.Name + " (" + ParameterTypeMetadata.Describe(() => p.Type) + "): " + p.Description));
                     if (component.Params.Input.Count > 32) c.InspectionPartial = true;
                     var affected = inputs.Where(p => p.RuntimeMessageLevel == GH_RuntimeMessageLevel.Warning || p.RuntimeMessageLevel == GH_RuntimeMessageLevel.Error ||
@@ -122,5 +129,3 @@ namespace GHErrorAssistant
         }
     }
 }
-
-

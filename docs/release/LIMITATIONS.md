@@ -1,10 +1,5 @@
-# Supported scope and limitations
+# Preview limits
 
-- Windows / Rhino 9/default .NET 10 / Grasshopper 1. Native evidence is bounded to Rhino 9.0.26300.9401 / GH 1.0.0009 / .NET 10.0.12. Future hosts/alternate runtimes require appropriate verification.
-- No qualified Rhino 8, GH2, macOS or Rhino.Inside support.
-- 150%/200% DPI and complete dark appearance are unverified. Earlier 125% default-state evidence is not complete minimum/advanced coverage. Stable UI inspection used 96 DPI/light appearance.
-- No pristine clean-profile installation or complete exception-log coverage. Existing-profile direct upgrade and fresh startup are not universal crash/leak guarantees.
-- Supported fingerprints showed no unexpected changes; generic slider PersistentData was unsupported and supplemented by independent getters. Not every third-party property/geometry type was measured.
-- Inspection is bounded. Clusters, deleted/unavailable objects, large trees and third-party getters may limit findings. Candidate investigation order is not causal ranking.
-- Reference existence does not prove suitability. Warning disappearance does not verify intended output. Repair, recomputation and saving remain manual.
-- Locate intentionally changes selection/view. Identity safeguards may refuse navigation; Back can retain explicitly historical findings.
+Use Windows, Rhino 9.1 and .NET 10. GH2 APIs may change. No other host is qualified by this branch. Some display scales, including 150% and 200%, and full dark appearance remain unverified.
+
+Inspection is bounded. A skipped or expired value cannot prove an empty output. The assistant does not validate every node, infer design intent, automatically repair geometry or guarantee a successful result. GH1 reference comparisons require a surviving reference ID. GH2 checks cached data without resolving original Rhino references.

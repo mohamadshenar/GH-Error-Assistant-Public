@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Version>3.2.0-dev.7</Version>
+    <AssemblyTitle>GH Error Assistant for Grasshopper 2</AssemblyTitle>
+    <Description>Inspect connected GH2 nodes, surface boundaries and three-point plane inputs.</Description>
+    <Rhino9Path Condition="'$(Rhino9Path)' == ''">$(ProgramFiles)\Rhino 9</Rhino9Path>
+    <GH2Path>$(Rhino9Path)\Plug-ins\Grasshopper2\net8.0</GH2Path>
+    <PathMap>$(MSBuildProjectDirectory)=/_/GHErrorAssistant.GH2</PathMap>
+    <TargetExt>.rhp</TargetExt>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../GHErrorAssistant/BoundaryAdvice.cs" Link="BoundaryAdvice.cs" />
+    <Compile Include="../GHErrorAssistant/GeometryRules.cs" Link="GeometryRules.cs" />
+    <Reference Include="Grasshopper2" HintPath="$(GH2Path)\Grasshopper2.dll" Private="false" />
+    <Reference Include="GrasshopperIO" HintPath="$(GH2Path)\GrasshopperIO.dll" Private="false" />
+    <Reference Include="Eto" HintPath="$(Rhino9Path)\System\Eto.dll" Private="false" />
+    <Reference Include="RhinoCommon" HintPath="$(Rhino9Path)\System\netcore\RhinoCommon.dll" Private="false" />
+  </ItemGroup>
+</Project>

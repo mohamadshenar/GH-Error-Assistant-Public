@@ -1,21 +1,15 @@
-# Repeatable Windows build
+# Build the preview on Windows
 
-Use PowerShell 7 and SDK 10.0.401 from global.json. Plugin: net10.0-windows. Offline tests: net10.0. Pinned RhinoCommon/Grasshopper compile references: 8.19.25132.1001; these do not qualify Rhino 8. Host SDK/runtime DLLs are not redistributed.
+Use the .NET 10 SDK selected by global.json. Run these commands at the repository root.
 
-This export contains approved production source, sanitized scalar fixtures and public documentation, without private Git history. Its future public commit differs from the private build revision. Use the public commit for new builds. The recorded distributed-binary revision is not a promise of bit-for-bit reproduction from the export.
+    dotnet restore GHErrorAssistant.sln -p:RhinoSdkPath=
+    dotnet build GHErrorAssistant.sln -c Release --no-restore -p:RhinoSdkPath=
+    dotnet test tests/GHErrorAssistant.Tests -c Release --no-build
 
-```powershell
-$revision = git rev-parse HEAD
-dotnet restore GHErrorAssistant.sln -p:RhinoSdkPath=
-dotnet build GHErrorAssistant.sln -c Release --no-restore -p:RhinoSdkPath= -p:SourceRevisionId=$revision
-dotnet test tests/GHErrorAssistant.Tests -c Release --no-build
-python -m unittest discover -s tests/NativeStage2 -p 'test_*.py' -v
-./tests/Packaging/Privacy.Tests.ps1
-./tests/Packaging/Candidate.Tests.ps1
-./build-package.ps1 -SourceCommit $revision
-./tests/Packaging/Archive.Tests.ps1
-# Optional local packaging with an existing Rhino 9 Yak CLI:
-./build-yak.ps1
-```
+This builds GH1 with pinned NuGet API references. The Windows workflow also checks the GH1 archive locally. It does not publish packages or test native behavior.
 
-Packaging neither installs nor publishes. Yak infers the older SDK API baseline; build-yak.ps1 narrows the newly generated .NET 10 package to rh9_0-win and recomputes normalized-manifest checksums. Never distribute inferred Rhino 8 staging packages. New binaries require appropriate testing; automated builds do not establish native acceptance.
+For GH2 use a workstation with Rhino 9.1 and its Grasshopper2 SDK installed.
+
+    dotnet build src/GHErrorAssistant.GH2 -c Release
+
+Override Rhino9Path if Rhino is installed elsewhere. Hosted CI does not include those vendor assemblies. The GH2 project references them without redistributing them. For the combined preview run **pwsh -File tools/build-combined-preview.ps1** after both builds with the Rhino 9 Yak tool available. The separate build-package.ps1 and build-yak.ps1 scripts are GH1-only checks. Do not distribute those as the combined preview.

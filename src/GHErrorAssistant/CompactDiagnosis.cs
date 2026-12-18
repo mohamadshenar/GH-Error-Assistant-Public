@@ -14,6 +14,14 @@ namespace GHErrorAssistant
         {
             var card = RepairCard.Create(check, report);
             var issue = check.Target.Issue;
+            if (issue.ComponentId == report.OwnerId && report.HasRuntimeMessage &&
+                GeometryInspection.Present(report.Context, report.Message) is GeometryAdvice geometry)
+                return new CompactDiagnosis {
+                    Finding = geometry.Finding, Location = geometry.Location,
+                    Why = geometry.Why, Action = geometry.Action, Expected = geometry.Expected,
+                    State = report.Context.InspectionPartial || report.Context.Graph?.Partial == true
+                        ? "Current · partial check" : "Current finding"
+                };
             var result = new CompactDiagnosis { Finding = card.Found, Location = check.Target.Location,
                 Action = FirstSentence(check.Instruction), Expected = FirstSentence(card.Expected),
                 State = report.Context?.Graph?.Partial == true ? "Current · partial check" : "Current finding" };
@@ -128,14 +136,18 @@ namespace GHErrorAssistant
         internal static CompactEvidence Create(Report report, bool historical, bool unavailable)
         {
             var graph = report?.Context?.Graph;
+            var geometry = report?.HasRuntimeMessage == true
+                ? GeometryInspection.Present(report.Context, report.Message) : null;
             var checks = EvidenceTrail.Candidates(report?.Tutor?.Guidance, graph);
             var observations = (graph?.Observations ?? new List<DiagnosticObservation>()).GroupBy(i => Label(i.Kind))
                 .OrderByDescending(g => g.Key == "Geometry reference observations")
                 .ThenByDescending(g => g.Key == "Missing-data warnings").ToList();
             return new CompactEvidence {
                 Summary = historical || unavailable ? "These are saved observations, not verified current findings. Recompute Grasshopper, then use Check Again for a new check." :
-                    "The check found connected issues worth looking at. A wire connection does not prove which issue caused the error.",
-                Main = checks.Count == 0 ? "No specific connected condition was verified in this inspection." :
+                    geometry?.Why ?? "The check found connected issues worth looking at. A wire connection does not prove which issue caused the error.",
+                Main = geometry != null ? geometry.Finding + " " + Report.Preview(geometry.Detail, 340) :
+                    report?.Context?.Geometry?.Facts.Count > 0 ? Report.Preview(report.Context.Geometry.Describe(), 340) :
+                    checks.Count == 0 ? "No specific connected condition was verified in this inspection." :
                     Report.Preview(checks[0].Target.Location, 65) + ": " + CompactDiagnosis.Create(checks[0], report).Finding,
                 Other = observations.Take(4).Select(g => g.Key + " · " + g.Select(i => i.OwnerId).Distinct().Count() + " inspected locations").ToList(),
                 Limits = graph == null ? "Upstream evidence is unavailable; intended output has not been verified." :

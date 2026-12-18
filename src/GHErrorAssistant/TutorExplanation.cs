@@ -27,6 +27,8 @@ namespace GHErrorAssistant.Core
         public string UpstreamFirstAction = "";
         public string ReferenceLocation = "";
         internal GraphEvidence Graph;
+        internal BoundaryAdvice Boundary;
+        internal GeometrySnapshot Geometry;
         public readonly List<TutorSource> Sources = new List<TutorSource>();
         public readonly List<string> AffectedInputs = new List<string>();
         public readonly List<string> InputDescriptions = new List<string>();

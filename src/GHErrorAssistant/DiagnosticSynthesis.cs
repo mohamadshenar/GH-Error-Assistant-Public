@@ -101,6 +101,35 @@ namespace GHErrorAssistant.Diagnostics
                     (c.Graph?.Partial == true || c.InspectionPartial ? " Inspection is partial." : "") +
                     (c.Graph?.Cycle == true ? " A cycle was detected." : "");
             }
+            if (GeometryInspection.Present(c, original) is GeometryAdvice geometry)
+            {
+                var guide = model.Guidance;
+                guide.GroupedEvidence = geometry.Detail + "\n" + guide.GroupedEvidence;
+                foreach (var check in guide.Checks.Where(x => x.Target.OwnerId == model.ComponentId))
+                {
+                    check.Instruction = geometry.Action;
+                    check.Expected = geometry.Expected;
+                    check.Observed = geometry.Finding;
+                    check.Reason = geometry.Why;
+                    check.Next = geometry.Expected;
+                }
+                if (guide.Checks.Count == 0 || guide.Checks[0].Target.OwnerId == model.ComponentId)
+                {
+                    guide.Wrong = geometry.Finding;
+                    guide.Why = geometry.Why;
+                    guide.StartHere = geometry.Location;
+                    guide.Next = geometry.Expected;
+                    guide.Steps.Clear();
+                    guide.Steps.Add(geometry.Action);
+                    guide.Steps.Add(geometry.Expected);
+                    model.RecommendedFirstAction = geometry.Action;
+                    return new TutorExplanation(geometry.Category, geometry.Finding, geometry.Why,
+                        geometry.Location, baseline.Evidence + "\n" + geometry.Detail,
+                        guide.Steps, geometry.Finding + " " + geometry.Detail, geometry.Expected, model);
+                }
+            }
+            else if (c.Geometry?.Facts.Count > 0)
+                model.Guidance.GroupedEvidence += "\n" + c.Geometry.Describe();
             return new TutorExplanation(kind, wrong, why, baseline.Where,
                 baseline.Evidence + "\n" + string.Join("\n", model.Uncertainty), steps, found, next, model);
         }

@@ -5,7 +5,7 @@ if (!$CandidatePath) { $CandidatePath = Join-Path $root 'src/GHErrorAssistant/bi
 . (Join-Path $root 'tools/release-candidate.ps1')
 Assert-CandidateFramework $CandidatePath
 $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($CandidatePath)
-if ($version.FileVersion -ne '3.1.0.0' -or $version.ProductVersion -notmatch '^3\.1\.0\+[0-9a-f]{40}$') {
+if ($version.FileVersion -ne '3.2.0.0' -or $version.ProductVersion -notmatch '^3\.2\.0-dev\.7\+[0-9a-f]{40}$') {
     throw 'Candidate metadata is inconsistent.'
 }
 # The framework gate must reject the real pinned Rhino 8/.NET Framework SDK assembly.

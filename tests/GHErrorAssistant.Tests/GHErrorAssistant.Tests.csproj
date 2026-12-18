@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <PropertyGroup><TargetFramework>net10.0</TargetFramework><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable></PropertyGroup>
+    <PropertyGroup><TargetFramework>$(GHAssistantCoreFramework)</TargetFramework><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable></PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/GHErrorAssistant/GeometryRules.cs" Link="GeometryRules.cs" />
+    <Compile Include="../../src/GHErrorAssistant/GeometryInspection.cs" Link="GeometryInspection.cs" />
+    <Compile Include="../../src/GHErrorAssistant/BoundaryAdvice.cs" Link="BoundaryAdvice.cs" />
     <Compile Include="../../src/GHErrorAssistant/UiLayoutPolicy.cs" Link="UiLayoutPolicy.cs" />
     <Compile Include="../../src/GHErrorAssistant/ParameterTypeMetadata.cs" Link="ParameterTypeMetadata.cs" />
     <Compile Include="../../src/GHErrorAssistant/DataEvidence.cs" Link="DataEvidence.cs" />
@@ -31,6 +34,3 @@
     <Compile Include="../../src/GHErrorAssistant/DiagnosticSynthesis.cs" Link="DiagnosticSynthesis.cs" />
   </ItemGroup>
 </Project>
-
-
-

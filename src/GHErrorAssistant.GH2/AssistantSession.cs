@@ -1,0 +1,206 @@
+using System;
+using System.Linq;
+using Grasshopper2.Doc;
+using Grasshopper2.UI;
+
+namespace GHErrorAssistant.GH2;
+
+// All calls originate on the Eto thread. Keep only weak identity pins and scalar snapshots.
+internal sealed class AssistantSession : IDisposable
+{
+    private WeakReference<Document> origin;
+    private WeakReference<IDocumentObject> reporter;
+    private WeakReference<IDocumentObject>[] targets = [];
+    private GraphReport current;
+    private string[] warnings = [];
+    private string selected, baseline, baselineKey, notice;
+    private Guid id;
+    private int source = -1;
+    private bool pinned, verifying, disposed, stale;
+    private SolutionId last, baselineId;
+    private bool hadIssue, saved;
+
+    private static AssistantPage Empty(string title, string action, bool back = false) =>
+        new("GH2 · Waiting", title, "", action, "", [], -1, false, false, false, back, [], -1, "");
+
+    private static bool Live(Document doc, IDocumentObject item, Guid key) =>
+        doc != null && item != null && key != Guid.Empty && item.InstanceId == key &&
+        ReferenceEquals(GraphReader.Active, doc) && ReferenceEquals(item.Document,doc) &&
+        ReferenceEquals(doc.Objects.Find(key),item);
+
+    private bool Resolve(out Document doc, out IDocumentObject item)
+    {
+        doc = null; item = null;
+        return !disposed && origin != null && origin.TryGetTarget(out doc) &&
+            reporter.TryGetTarget(out item) && Live(doc,item,id);
+    }
+
+    private void Refresh(Document doc, IDocumentObject item)
+    {
+        var previouslySelected = source >= 0 && source < (current?.Candidates.Length ?? 0)
+            ? current.Candidates[source].Id : Guid.Empty;
+        var next = GraphReader.Capture(doc, item, selected);
+        if (next == null || !next.Fresh || !Live(doc,item,id)) { stale = true; return; }
+        var available = GraphReader.Warnings(doc,item);
+        var refs = next.Candidates.Select(c => new WeakReference<IDocumentObject>(doc.Objects.Find(c.Id))).ToArray();
+        last = item.State.RelevantId;
+        if (!saved || (next.HasIssue && current != null && !current.HasIssue && !current.Partial))
+        {
+            baseline = next.Original;
+            baselineKey = next.SelectedKey;
+            baselineId = last;
+            hadIssue = next.HasIssue;
+            saved = true;
+        }
+        current = next;
+        warnings = available;
+        targets = refs;
+        selected = next.SelectedKey;
+        source = Array.FindIndex(next.Candidates, c => c.Id == previouslySelected);
+        if (source < 0 && targets.Length > 0) source = 0;
+        stale = false;
+        notice = "";
+    }
+
+    private bool HasSource(Document doc, out IDocumentObject item)
+    {
+        item = null;
+        return source >= 0 && source < targets.Length && targets[source].TryGetTarget(out item)
+            && Live(doc,item,current.Candidates[source].Id);
+    }
+
+    internal AssistantPage Read()
+    {
+        try
+        {
+            if (disposed) return Empty("Session closed", "");
+            var doc = GraphReader.Active;
+            if (doc == null) return Empty("Open a Grasshopper 2 document.", "Select a component to inspect.");
+            if (!pinned)
+            {
+                var picked = GraphReader.Selected(doc);
+                if (picked.Length != 1)
+                {
+                    End();
+                    return Empty(picked.Length == 0 ? "Select a component." : "Select one component at a time.",
+                        "Choose a node on the GH2 canvas to see its inputs, outputs and messages.");
+                }
+                if (!Resolve(out _,out var old) || !ReferenceEquals(old,picked[0]))
+                {
+                    End();
+                    origin = new(doc); reporter = new(picked[0]); id = picked[0].InstanceId;
+                }
+            }
+            if (!Resolve(out _,out var root))
+                return Empty("The original target is unavailable.", "Return to the original document or end this session and select another node.", verifying);
+            if (root.Phase is not (Phase.Completed or Phase.Faulted) || doc.Solution.State.Phase != SolutionPhase.Completed)
+                stale = true;
+            else if (current == null || stale || root.State.RelevantId != last) Refresh(doc,root);
+            if (current == null || stale)
+                return Empty("Waiting for a current solution.", "Recompute in Grasshopper. The assistant will refresh automatically.", verifying);
+            var c = current;
+            string title = c.Finding, why = c.Why, action = c.Action;
+            var status = c.Severity + " · " + c.Name + (c.Partial ? " · partial" : "");
+            if (verifying)
+            {
+                status = "Check Again · " + c.Name + (c.Partial ? " · partial" : "");
+                if (!last.IsValid || last == baselineId)
+                {
+                    title = "No new result for this component.";
+                    why = "The last diagnosis is saved. A new solution is required to verify a repair.";
+                    action = "Recompute in Grasshopper, or go back to inspect the last finding.";
+                }
+                else if (hadIssue && !c.HasIssue && !c.Partial)
+                {
+                    title = "The previous issue is no longer reported.";
+                    why = "The intended result is still unverified.";
+                    action = "Inspect the actual output and compare it to the result you wanted.";
+                }
+                else if (hadIssue && c.HasIssue && !string.IsNullOrEmpty(baselineKey) && baselineKey != c.SelectedKey)
+                    title = "A different issue is now reported. " + title;
+                else if (c.Partial && !c.HasIssue) title = "The check is incomplete. Verify the output manually.";
+            }
+            string details = c.Original + "\n" + c.Details + "\nComponent ID " + c.Id;
+            if (verifying && hadIssue && !string.IsNullOrEmpty(baseline)) details += "\nSaved baseline only\n" + baseline;
+            var candidates = c.Candidates.Select(x => $"Possible source · {x.Name} · {x.Depth} wire(s)").ToArray();
+            if (source >= 0) details += "\nPossible source · " + c.Candidates[source].Finding + "\n" + c.Candidates[source].Path;
+            if (source >= 0 && !verifying)
+            {
+                var lead = c.Candidates[source];
+                why += "\nPossible source · " + lead.Name + " · " + lead.Finding;
+                if (source > 0) action = "Inspect the selected source and compare its output with the receiving input.";
+            }
+            if (!string.IsNullOrEmpty(notice)) status = notice;
+            return new(status,title,why,action,details,candidates,source,true,HasSource(doc,out _),true,verifying,
+                warnings, Array.IndexOf(warnings,c.SelectedKey), string.Join("\n",status,title,why,action,details));
+        }
+        catch (Exception) { stale = true; return Empty("Inspection unavailable.", "Check the active document and recompute manually.", verifying); }
+    }
+
+    internal void Choose(int index)
+    {
+        if (index < 0 || index >= targets.Length) return;
+        source = index;
+        notice = "";
+    }
+
+    internal void ChooseWarning(int index)
+    {
+        if (index < 0 || index >= warnings.Length || !Resolve(out var d,out var r)) return;
+        selected = warnings[index]; verifying = saved = false;
+        Refresh(d,r);
+    }
+
+    internal void CheckAgain()
+    {
+        if (current == null || stale || !Resolve(out var doc,out var item)) return;
+        verifying = pinned = true;
+        Refresh(doc,item);
+    }
+
+    internal void Back()
+    {
+        verifying = false;
+        notice = "";
+        if (stale || current == null) return;
+        // Back starts the next comparison from the displayed, current finding.
+        baselineId = last;
+        baseline = current.Original;
+        baselineKey = current.SelectedKey;
+        hadIssue = current.HasIssue;
+    }
+    internal void LocateError() => Navigate(false);
+    internal void LocateSource() => Navigate(true);
+    private void Navigate(bool upstream)
+    {
+        notice = "Target unavailable. Check the original document.";
+        if (!Resolve(out var doc,out var root) || current == null || stale ||
+            root.State.RelevantId != last || doc.Solution.State.Phase != SolutionPhase.Completed ||
+            root.Phase is not (Phase.Completed or Phase.Faulted)) return;
+        var target = root;
+        if (upstream)
+        {
+            if (!HasSource(doc,out target)) return;
+            var now = GraphReader.Capture(doc,root,selected);
+            if (now == null || !now.Fresh || !now.Candidates.Any(x => x.Id == target.InstanceId)) return;
+        }
+        var canvas = Editor.Instance?.Canvas;
+        if (canvas == null || !ReferenceEquals(canvas.Document,doc) || !Live(doc,target,target.InstanceId)) return;
+        var frame = target.Attributes.Bounds;
+        if (!float.IsFinite(frame.X+frame.Y+frame.Width+frame.Height) || frame.Width <= 0 || frame.Height <= 0) return;
+        pinned = true;
+        canvas.Navigate(frame, (0.45f,1.4f), TimeSpan.Zero);
+        target.Selection = ObjectSelection.Selected;
+        canvas.Invalidate();
+        notice = upstream ? "Located possible source" : "Located reporting component";
+    }
+
+    internal void End()
+    {
+        origin = null; reporter = null; current = null; id = Guid.Empty;
+        warnings = []; targets = []; selected = baseline = baselineKey = notice = "";
+        pinned = verifying = stale = saved = hadIssue = false;
+        source = -1;
+    }
+    public void Dispose() { End(); disposed = true; }
+}
