@@ -24,6 +24,8 @@ namespace GHErrorAssistant.Core
         public readonly Dictionary<int,string> Expected = new();
         public readonly Dictionary<int,Guid> PortIds = new();
         public string Operation;
+        public readonly List<string> TreeRows = new();
+        public readonly List<(Guid Id, string Location, string Finding)> TreeIssues = new();
 
         internal string Describe()
         {
@@ -40,7 +42,7 @@ namespace GHErrorAssistant.Core
                     " (" + status + "). " + f.Reference;
             }
             string Port(PortFact p) => p.Name + " " + p.Count + (p.Valid == false ? " (invalid)" : "");
-            return string.Join("\n", Facts.Select(Row)
+            return string.Join("\n", TreeRows.Concat(Facts.Select(Row))
                 .Concat(Inputs.Count > 0 ? new[] { "Cached inputs: " + string.Join(", ", Inputs.Select(Port)) } : Array.Empty<string>())
                 .Concat(Outputs.Count > 0 ? new[] { "Cached outputs: " + string.Join(", ", Outputs.Select(Port)) } : Array.Empty<string>())) +
                 (Tolerance > 0 && double.IsFinite(Tolerance) ? $"\nTolerance {Tolerance:G6} {Units}." : "") +
@@ -88,6 +90,14 @@ namespace GHErrorAssistant.Core
             var specific = For(c, message);
             if (specific != null || c?.Geometry == null || string.IsNullOrWhiteSpace(message) ||
                 TutorEngine.ExplainBase(message, c).Kind != "unknown") return specific;
+            var issue = c.Geometry.TreeIssues.FirstOrDefault(x => c.ParameterId == Guid.Empty || x.Id == c.ParameterId);
+            if (issue.Finding != null)
+                return new GeometryAdvice {
+                    Category = "geometry-observation", Location = c.Component + " → " + issue.Location,
+                    Finding = issue.Finding, Why = "This is a sampled observation. It may not explain the warning.",
+                    Action = "Inspect the indicated branch and trace its values to their source before changing the data.",
+                    Expected = "Recompute and verify the affected branch and output.", Detail = c.Geometry.Describe()
+                };
             var operation = OperationAdvice(c);
             if (operation != null || c.Direction == "output") return operation;
             var items = c.Geometry.Facts.Where(f => !f.Upstream &&

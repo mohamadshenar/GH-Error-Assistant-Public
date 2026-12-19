@@ -72,7 +72,7 @@ namespace GHErrorAssistant
         }
         private AssistantWindow()
         {
-            Title = "GH Error Assistant · 3.2";
+            Title = "GH Error Assistant · 3.3";
             ClientSize = new Size(UiLayoutPolicy.DefaultWidth, UiLayoutPolicy.DefaultHeight);
             MinimumSize = new Size(UiLayoutPolicy.MinimumWidth, UiLayoutPolicy.MinimumHeight);
             Padding = new Padding(UiLayoutPolicy.Inset);
@@ -417,7 +417,7 @@ namespace GHErrorAssistant
                     var observation = !truncated && selected.Count == 1 && session == null
                         ? GrasshopperGeometry.SilentObservation(selected[0] as IGH_Component) : null;
                     Empty(state + "\nNo runtime warnings or errors in the inspected selection." +
-                        (observation == null ? "" : "\nInput observation · " + observation));
+                        (observation == null ? "" : "\nData observation · " + observation));
                     return;
                 }
                 var previous = messages.SelectedIndex >= 0 && messages.SelectedIndex < reports.Count ? reports[messages.SelectedIndex] : null;

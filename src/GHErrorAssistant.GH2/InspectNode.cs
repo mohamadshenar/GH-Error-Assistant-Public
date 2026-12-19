@@ -29,7 +29,7 @@ public sealed class InspectNode : Component
     {
         if (p.State.Phase != Phase.Completed) return null;
         var tree = p.State.Data?.Tree();
-        if (tree?.ItemCount != 1 || p.State.FaultException != null) return null;
+        if (tree?.LeafCount != 1 || tree.ItemCount != 1 || p.State.FaultException != null) return null;
         var item = tree.AllItems.Cast<object>().FirstOrDefault();
         return item is Grasshopper2.Data.IPear pear ? pear.Item : item;
     }
@@ -57,7 +57,7 @@ public sealed class InspectNode : Component
             Singleton(parameters.Input(1)) is double denominator && denominator == 0)
             return "Division by zero. Check the second input. Choose a nonzero divisor or handle zero separately.";
         if (operation is ("G2CurveComponents", "LineNPoints" or "PolylineNPoints") &&
-            parameters.InputCount > 0 && parameters.Input(0).State.Phase == Phase.Completed && parameters.Input(0).State.Data?.Tree()?.ItemCount is 0 or 1)
+            parameters.InputCount > 0 && parameters.Input(0).State.Phase == Phase.Completed && parameters.Input(0).State.Data?.Tree()?.LeafCount is 0 or 1)
             return "Too few points. Supply at least two distinct points together in the same branch.";
         if (operation is not (("G2CurveComponents", "Line2Points" or "Circle3Points" or "Triangle3Points")
             or ("G2VectorComponents", "Plane3Points" or "VectorFrom2Points"))) return null;

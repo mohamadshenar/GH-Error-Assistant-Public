@@ -72,6 +72,7 @@ src/GHErrorAssistant/ReportLayoutLifetime.cs
 src/GHErrorAssistant/ReportPresentation.cs
 src/GHErrorAssistant/ReportView.cs
 src/GHErrorAssistant/SolutionRefreshGate.cs
+src/GHErrorAssistant/TreeDiagnostics.cs
 src/GHErrorAssistant/TroubleshootingSession.cs
 src/GHErrorAssistant/TutorExplanation.cs
 src/GHErrorAssistant/UiLayoutPolicy.cs
@@ -102,6 +103,7 @@ tests/GHErrorAssistant.Tests/Reliability24Tests.cs
 tests/GHErrorAssistant.Tests/Reliability25Tests.cs
 tests/GHErrorAssistant.Tests/Reliability26Tests.cs
 tests/GHErrorAssistant.Tests/ReportLayoutLifetimeTests.cs
+tests/GHErrorAssistant.Tests/TreeDiagnosticsTests.cs
 tests/GHErrorAssistant.Tests/TutorTests.cs
 tests/GHErrorAssistant.Tests/UiLayout31Tests.cs
 tests/NativeStage2/fingerprint_capture.py

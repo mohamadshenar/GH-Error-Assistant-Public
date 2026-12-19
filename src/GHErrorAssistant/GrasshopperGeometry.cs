@@ -20,12 +20,16 @@ namespace GHErrorAssistant
         {
             try
             {
-                if (component == null || component.Phase != GH_SolutionPhase.Computed ||
-                    GeometryInspection.Identify(component.ComponentGuid, component.GetType().Assembly.GetName().Name) == null ||
+                if (component == null || component.Phase != GH_SolutionPhase.Computed) return null;
+                var snapshot = new GeometrySnapshot();
+                CaptureTrees(component, snapshot, Stopwatch.StartNew());
+                if (snapshot.TreeIssues.Count > 0)
+                    return snapshot.TreeIssues[0].Finding + " Check this branch before using the result. Item numbering starts at zero.";
+                if (GeometryInspection.Identify(component.ComponentGuid, component.GetType().Assembly.GetName().Name) == null ||
                     component.Params.Output.Count == 0) return null;
                 var first = component.Params.Output[0];
                 if (!NativeParameter(first) || first.VolatileDataCount != 0) return null;
-                var snapshot = Capture(component);
+                snapshot = Capture(component);
                 var observation = OperationChecks.Evaluate(snapshot.Operation, snapshot.Inputs, snapshot.Outputs, false);
                 return observation == null ? null : "No items on the first output. " + observation.Text;
             }
@@ -110,7 +114,75 @@ namespace GHErrorAssistant
                 }
             }
             catch (Exception) { snapshot.Partial = true; }
+            if (snapshot.Inputs.Count + snapshot.Outputs.Count > 0)
+                try
+                {
+                    if (component.Phase == GH_SolutionPhase.Computed)
+                        CaptureTrees(component, snapshot, clock);
+                }
+                catch (Exception) { snapshot.Partial = true; }
             return snapshot;
+        }
+
+        // Alternate sides so a large input does not exhaust the entire sample.
+        private static void CaptureTrees(IGH_Component component, GeometrySnapshot snapshot, Stopwatch clock)
+        {
+            int remaining = 1024;
+            for (int i = 0; i < MaxInputs; i++)
+                for (int side = 0; side < 2; side++)
+                {
+                    bool output = side == 1;
+                    var ports = output ? component.Params.Output : component.Params.Input;
+                    if (i >= ports.Count) continue;
+                    if (remaining == 0 || clock.ElapsedMilliseconds >= MaxMilliseconds)
+                    { snapshot.Partial = true; return; }
+                    var port = ports[i];
+                    if (!NativeParameter(port)) { snapshot.Partial = true; continue; }
+                    var data = port.VolatileData;
+                    var scan = new TreeDiagnostics(port.Name, output, data.PathCount, data.DataCount);
+                    try
+                    {
+                        int local = TreeDiagnostics.MaxItems;
+                        bool stop = false;
+                        for (int b = 0; b < data.PathCount && !stop; b++)
+                        {
+                            if (clock.ElapsedMilliseconds >= MaxMilliseconds || b >= TreeDiagnostics.MaxBranches)
+                            { scan.Limit(); break; }
+                            var branch = data.get_Branch(b);
+                            if (!scan.Branch(data.get_Path(b).ToString(), branch.Count)) break;
+                            for (int j = 0; j < branch.Count; j++)
+                            {
+                                if (remaining == 0 || local == 0 || clock.ElapsedMilliseconds >= MaxMilliseconds)
+                                { scan.Limit(); stop = true; break; }
+                                remaining--; local--;
+                                if (!scan.Item(j, Classify(branch[j]))) { stop = true; break; }
+                            }
+                        }
+                    }
+                    catch (Exception) { scan.Limit(); }
+                    snapshot.Partial |= scan.Partial;
+                    if (scan.HasIssue)
+                        snapshot.TreeIssues.Add((port.InstanceGuid, port.Name + (output ? " output" : " input"), scan.Finding));
+                    if (!string.IsNullOrEmpty(scan.Details)) snapshot.TreeRows.Add(scan.Details);
+                }
+        }
+
+        private static TreeItemState Classify(object item)
+        {
+            if (item == null) return TreeItemState.Null;
+            if (item is not IGH_Goo goo || item.GetType().Assembly != typeof(GH_Point).Assembly)
+                return TreeItemState.Unknown;
+            if (item is GH_Number n && !double.IsFinite(n.Value)) return TreeItemState.NonFinite;
+            if (item is IGH_GeometricGoo g && g.IsReferencedGeometry && !g.IsGeometryLoaded)
+                return TreeItemState.Unknown;
+            GeometryBase shape = item switch {
+                GH_Curve curve => curve.Value, GH_Surface surface => surface.Value,
+                GH_Brep brep => brep.Value, GH_Mesh mesh => mesh.Value, _ => null
+            };
+            if (shape != null && Large(shape)) return TreeItemState.Unknown;
+            if (shape == null && item is not (GH_Point or GH_Vector or GH_Number or GH_Integer or GH_String or GH_Boolean))
+                return TreeItemState.Unknown;
+            return goo.IsValid ? TreeItemState.Valid : TreeItemState.Invalid;
         }
 
         private static bool NativeParameter(IGH_Param p) =>

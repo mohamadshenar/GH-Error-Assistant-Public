@@ -118,7 +118,7 @@ internal static class GraphReader
                         if (same == false) different++;
                     }
                 }
-                if (sampled < tree.ItemCount) Partial=true;
+                if (sampled < tree.LeafCount) Partial=true;
                 if (found+missing==0) return;
                 Details.Append($" · Rhino IDs sampled: {found} found, {missing} absent in the active model. Exact matches: {equal}, different: {different}, not compared: {found-equal-different}.");
                 if (different>0)
@@ -130,6 +130,62 @@ internal static class GraphReader
                 }
             }
             catch (Exception) { Partial=true; }
+        }
+
+        private readonly Stopwatch treeBudget = new();
+
+        static TreeItemState Classify(object value)
+        {
+            bool valid;
+            switch (value)
+            {
+                case null: return TreeItemState.Null;
+                case double d: return double.IsFinite(d) ? TreeItemState.Valid : TreeItemState.NonFinite;
+                case float f: return float.IsFinite(f) ? TreeItemState.Valid : TreeItemState.NonFinite;
+                case int or long or bool or string or Guid: return TreeItemState.Valid;
+                case Rhino.Geometry.Point3d p: valid = p.IsValid; break;
+                case Rhino.Geometry.Vector3d v: valid = v.IsValid; break;
+                case Rhino.Geometry.Plane plane: valid = plane.IsValid; break;
+                case Rhino.Geometry.Line line: valid = line.IsValid; break;
+                case Rhino.Geometry.GeometryBase g when g.GetType().Assembly == typeof(Rhino.Geometry.GeometryBase).Assembly &&
+                    !OperationAdapter.Oversize(g) && g.MemoryEstimate() <= 262144:
+                    valid = g.IsValid; break;
+                default: return TreeItemState.Unknown;
+            }
+            return valid ? TreeItemState.Valid : TreeItemState.Invalid;
+        }
+
+        void ScanTree(Grasshopper2.Data.ITree tree, string label, int index)
+        {
+            // LeafCount preserves null slots. ItemCount would shift every index after a null.
+            var portName = index == -1 ? label : label.Substring(index < -1 ? "Output ".Length : "Input ".Length);
+            var scan = new TreeDiagnostics(portName, index < -1, tree.PathCount, tree.LeafCount);
+            treeBudget.Start();
+            try
+            {
+                bool more = true;
+                for (int b = 0; b < tree.PathCount && more; b++)
+                {
+                    if (treeBudget.ElapsedMilliseconds >= 12) { scan.Limit(); break; }
+                    var twig = tree.Twigs[b];
+                    if (!scan.Branch(tree.Paths[b].ToString(), twig.LeafCount)) break;
+                    for (int i = 0; i < twig.LeafCount; i++)
+                    {
+                        if (treeBudget.ElapsedMilliseconds >= 12) { scan.Limit(); more = false; break; }
+                        var state = tree.NullAt(b,i) ? TreeItemState.Null : Classify(twig.ItemAt(i));
+                        if (!scan.Item(i,state)) { more = false; break; }
+                    }
+                }
+            }
+            catch (Exception) { scan.Limit(); }
+            finally { treeBudget.Stop(); }
+            Partial |= scan.Partial;
+            if (scan.Details.Length > 0) Details.Append(" · ").Append(scan.Details);
+            if (scan.HasIssue && !Observations.ContainsKey(index))
+            {
+                Observations[index] = scan.Finding;
+                ValueObservation ??= scan.Finding;
+            }
         }
 
         internal void Read(IDocumentObject obj, string label, int index, bool messagesOnly)
@@ -151,7 +207,7 @@ internal static class GraphReader
                 Notices.Add(new Notice(severity,label,text ?? "",index));
                 if (!messagesOnly) Details.AppendLine().Append(severity).Append(" · ").Append(text);
             }
-            if (phase == Phase.Faulted)
+            if (phase == Phase.Faulted || state.FaultException != null)
             {
                 // Failed solves may retain data from older solutions.
                 Add("Error", state.FaultException?.Message ?? "");
@@ -170,14 +226,14 @@ internal static class GraphReader
                 var tree = data.Tree();
                 if (tree == null) Partial = true;
                 Details.Append(tree == null ? " · unavailable" : $" · {tree.ItemCount} items");
-                if (tree?.ItemCount == 0 && index >= 0 && port.Access == Access.Item &&
+                if (tree?.LeafCount == 0 && index >= 0 && port.Access == Access.Item &&
                     port.Requirement == Requirement.MustExist)
                 {
                     Observations[index] = label + " needs an item but received none.";
                     ValueObservation ??= Observations[index];
                     Details.Append(" · required item absent");
                 }
-                if (tree?.ItemCount == 1)
+                if (tree?.LeafCount == 1)
                 {
                     string observation = InspectNode.Singleton(port) switch
                     {
@@ -193,6 +249,7 @@ internal static class GraphReader
                         Details.Append(" · ").Append(observation);
                     }
                 }
+                if (tree != null) ScanTree(tree,label,index);
                 Reference(tree,label,index);
             }
             var msgs = data.Messages;
@@ -307,7 +364,7 @@ internal static class GraphReader
                     var result = obj is Component upstream
                         ? OperationAdapter.Evaluate(upstream,tolerance,m != null,m?.Input ?? -1,ref partial,via) : null;
                     var issue = (m == null || m.Input == -1 ? facts.Hint : null) ?? result?.Text ??
-                        (m == null || m.Input == -1 ? facts.ValueObservation : facts.Observations.GetValueOrDefault(m.Input)) ?? (m == null ? null : m.Port+" · "+m.Severity+" "+m.Text);
+                        (m == null ? facts.ValueObservation : m.Port+" · "+m.Severity+" "+m.Text);
                     if (!string.IsNullOrWhiteSpace(issue))
                         candidates.Add(new GraphCandidate(obj.InstanceId,Label(obj),issue,path,depth));
                     Follow(obj,depth+1,path,-1);

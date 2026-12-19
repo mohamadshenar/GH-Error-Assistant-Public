@@ -78,12 +78,13 @@ internal static class OperationAdapter
                     if (tree == null) { partial=true; continue; }
                     var fact = new PortFact
                     {
-                        Index = i, Name = port.Nomen.Name, Count = tree.ItemCount,
+                        Index = i, Name = port.Nomen.Name, // Null slots preserve addresses but are not usable operation results.
+                        Count = tree.ItemCount,
                         SingleBranch = tree.PathCount == 1,
                         Required = !output && port.Access == Access.Item && port.Requirement == Requirement.MustExist
                     };
                     if (!output && i==0 && operation=="Delaunay 3D") fact.Kind="Point";
-                    if (fact.Count == 1)
+                    if (fact.Count == 1 && tree.LeafCount == 1)
                         ReadValue(fact, InspectNode.Singleton(port), output ? "" : operation, tolerance, ref partial);
                     (output ? outputs : inputs).Add(fact);
                 }

@@ -128,7 +128,7 @@ namespace GHErrorAssistant.Diagnostics
                         guide.Steps, geometry.Finding + " " + geometry.Detail, geometry.Expected, model);
                 }
             }
-            else if (c.Geometry?.Facts.Count > 0)
+            else if (c.Geometry?.Facts.Count > 0 || c.Geometry?.TreeRows.Count > 0)
                 model.Guidance.GroupedEvidence += "\n" + c.Geometry.Describe();
             return new TutorExplanation(kind, wrong, why, baseline.Where,
                 baseline.Evidence + "\n" + string.Join("\n", model.Uncertainty), steps, found, next, model);
