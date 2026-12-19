@@ -70,6 +70,20 @@ internal static class GraphReader
         return item != null && !item.IsDeleted;
     }
 
+    // Exact cached values only. Different representations and large shapes
+    // are inconclusive. A transformation is not a broken reference.
+    internal static bool? SameShape(Rhino.RhinoDoc model, Guid id, object cached)
+    {
+        if (!ReferenceExists(model,id)) return null;
+        var shape = model.Objects.FindId(id)?.Geometry;
+        if (shape == null || shape.MemoryEstimate() > 262144 || !shape.IsValid) return null;
+        if (shape is Rhino.Geometry.Point point && cached is Rhino.Geometry.Point3d p && p.IsValid)
+            return point.Location.Equals(p);
+        if (cached is not Rhino.Geometry.GeometryBase g || shape.GetType() != g.GetType() ||
+            g.MemoryEstimate() > 262144 || !g.IsValid) return null;
+        return Rhino.Geometry.GeometryBase.GeometryEquals(shape,g);
+    }
+
     sealed class Facts
     {
         internal readonly List<Notice> Notices = new();
@@ -90,16 +104,25 @@ internal static class GraphReader
                 { Partial=true; return; }
                 var model=Rhino.RhinoDoc.ActiveDoc;
                 if (model==null) { Partial=true; return; }
-                int sampled=0, found=0, missing=0;
+                int sampled=0, found=0, missing=0, equal=0, different=0;
+                var clock=Stopwatch.StartNew();
                 foreach (var pear in tree.AllPears.Take(6)) {
                     sampled++;
                     if (pear?.Meta == null || !pear.Meta.HasReferenceId(out Guid id) || id==Guid.Empty) continue;
                     if (!ReferenceExists(model,id)) missing++;
-                    else found++;
+                    else {
+                        found++;
+                        if (clock.ElapsedMilliseconds >= 8) continue;
+                        var same = SameShape(model,id,pear.Item);
+                        if (same == true) equal++;
+                        if (same == false) different++;
+                    }
                 }
                 if (sampled < tree.ItemCount) Partial=true;
                 if (found+missing==0) return;
-                Details.Append($" · Rhino IDs sampled: {found} found, {missing} absent in the active model. Shape equality not tested.");
+                Details.Append($" · Rhino IDs sampled: {found} found, {missing} absent in the active model. Exact matches: {equal}, different: {different}, not compared: {found-equal-different}.");
+                if (different>0)
+                    Details.Append(" Processing can change a shape. Compare the input with the Rhino object before reselecting.");
                 if (missing>0 && !Observations.ContainsKey(index)) {
                     Observations[index]=$"{label} has {missing} sampled Rhino reference(s) not found in the active model.";
                     MissingReferences.Add(Observations[index]);
