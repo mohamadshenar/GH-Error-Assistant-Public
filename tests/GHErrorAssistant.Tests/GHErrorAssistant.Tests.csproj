@@ -2,6 +2,7 @@
     <PropertyGroup><TargetFramework>$(GHAssistantCoreFramework)</TargetFramework><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable></PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/GHErrorAssistant/GeometryRules.cs" Link="GeometryRules.cs" />
+    <Compile Include="../../src/GHErrorAssistant/OperationChecks.cs" Link="OperationChecks.cs" />
     <Compile Include="../../src/GHErrorAssistant/GeometryInspection.cs" Link="GeometryInspection.cs" />
     <Compile Include="../../src/GHErrorAssistant/BoundaryAdvice.cs" Link="BoundaryAdvice.cs" />
     <Compile Include="../../src/GHErrorAssistant/UiLayoutPolicy.cs" Link="UiLayoutPolicy.cs" />

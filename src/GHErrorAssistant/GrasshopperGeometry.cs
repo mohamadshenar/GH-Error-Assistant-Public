@@ -15,6 +15,23 @@ namespace GHErrorAssistant
         private const int MaxInputs = 12, MaxSources = 3, MaxItems = 24, MaxPerPort = 6, MaxBranches = 4;
         private const long MaxMilliseconds = 35;
 
+        // A silent empty output is not a runtime error. Explain only measured input facts.
+        internal static string SilentObservation(IGH_Component component)
+        {
+            try
+            {
+                if (component == null || component.Phase != GH_SolutionPhase.Computed ||
+                    GeometryInspection.Identify(component.ComponentGuid, component.GetType().Assembly.GetName().Name) == null ||
+                    component.Params.Output.Count == 0) return null;
+                var first = component.Params.Output[0];
+                if (!NativeParameter(first) || first.VolatileDataCount != 0) return null;
+                var snapshot = Capture(component);
+                var observation = OperationChecks.Evaluate(snapshot.Operation, snapshot.Inputs, snapshot.Outputs, false);
+                return observation == null ? null : "No items on the first output. " + observation.Text;
+            }
+            catch (Exception) { return null; }
+        }
+
         internal static GeometrySnapshot Capture(IGH_Component component)
         {
             var snapshot = new GeometrySnapshot { Tolerance = double.NaN, Units = "" };
@@ -30,6 +47,7 @@ namespace GHErrorAssistant
                     snapshot.Units = doc.ModelUnitSystem.ToString();
                 }
                 if (!(snapshot.Tolerance > 0) || double.IsInfinity(snapshot.Tolerance)) snapshot.Partial = true;
+                snapshot.Operation = GeometryInspection.Identify(component.ComponentGuid, component.GetType().Assembly.GetName().Name);
                 var inputs = component.Params.Input;
                 if (inputs.Count > MaxInputs) snapshot.Partial = true;
                 for (int i = 0; i < Math.Min(inputs.Count, MaxInputs); i++)
@@ -42,9 +60,11 @@ namespace GHErrorAssistant
                         snapshot.Expected[i] = ParameterTypeMetadata.Describe(() => input.Type);
                         snapshot.PortIds[i] = input.InstanceGuid;
                         var name = input.Name;
-                        bool empty = input.VolatileDataCount == 0;
+                        var summary = Summary(input, i, false);
+                        snapshot.Inputs.Add(summary);
+                        bool empty = summary.Count == 0;
                         int before = snapshot.Facts.Count;
-                        if (!empty) ReadPort(input, i, name, false, doc, snapshot, clock, ref remaining);
+                        if (!empty) ReadPort(input, i, name, false, doc, snapshot, clock, ref remaining, summary);
                         // A failed cast can leave the receiver empty or null. Only
                         // inspect directly wired sources. Never attribute those values
                         // to the receiver or use them for singleton point triples.
@@ -65,6 +85,29 @@ namespace GHErrorAssistant
                     }
                     catch (Exception) { snapshot.Partial = true; }
                 }
+                // Failed or in-progress solutions may expose an old output cache.
+                // Only completed computations can supply output evidence.
+                if (component.Phase == GH_SolutionPhase.Computed)
+                {
+                    var outputs = component.Params.Output;
+                    if (outputs.Count > MaxInputs) snapshot.Partial = true;
+                    for (int i = 0; i < Math.Min(outputs.Count, MaxInputs); i++)
+                    {
+                        if (clock.ElapsedMilliseconds >= MaxMilliseconds) { snapshot.Partial = true; break; }
+                        try
+                        {
+                            var output = outputs[i];
+                            if (!NativeParameter(output)) { snapshot.Partial = true; continue; }
+                            var summary = Summary(output, i, true);
+                            snapshot.OutputIds[i] = output.InstanceGuid;
+                            snapshot.Outputs.Add(summary);
+                            // Count whole trees, measure only singletons on output.
+                            if (summary.Count == 1)
+                                ReadPort(output, i, summary.Name, false, doc, snapshot, clock, ref remaining, summary, true);
+                        }
+                        catch (Exception) { snapshot.Partial = true; }
+                    }
+                }
             }
             catch (Exception) { snapshot.Partial = true; }
             return snapshot;
@@ -73,8 +116,14 @@ namespace GHErrorAssistant
         private static bool NativeParameter(IGH_Param p) =>
             p != null && p.GetType().Assembly == typeof(GH_Point).Assembly;
 
+        private static PortFact Summary(IGH_Param p, int index, bool output) => new()
+        {
+            Name = p.Name, Index = index, Count = p.VolatileDataCount, Required = !output && !p.Optional,
+            Kind = ParameterTypeMetadata.Describe(() => p.Type), SingleBranch = p.VolatileData.PathCount == 1
+        };
+
         private static void ReadPort(IGH_Param port, int input, string name, bool upstream,
-            RhinoDoc doc, GeometrySnapshot snapshot, Stopwatch clock, ref int remaining)
+            RhinoDoc doc, GeometrySnapshot snapshot, Stopwatch clock, ref int remaining, PortFact summary = null, bool output = false)
         {
             var tree = port.VolatileData;
             int total = tree.DataCount, read = 0;
@@ -94,12 +143,16 @@ namespace GHErrorAssistant
                     if (item == null || item.GetType().Assembly != typeof(GH_Point).Assembly)
                     { snapshot.Partial = true; continue; }
                     var type = item.GetType();
+                    var single = total == 1 && summary?.Count == 1 ? summary : null;
+                    if (single != null && item is GH_Integer integer) single.Number = integer.Value;
                     // Keep only exceptional values. A finite Number alone is not
                     // evidence of a problem or a reason to override other advice.
                     if (type == typeof(GH_Number))
                     {
-                        var label = GeometryInspection.NonFiniteLabel(((GH_Number)item).Value);
-                        if (label != null && !upstream)
+                        double value = ((GH_Number)item).Value;
+                        if (single != null) single.Number = value;
+                        var label = GeometryInspection.NonFiniteLabel(value);
+                        if (label != null && !upstream && !output)
                             snapshot.Facts.Add(new GeometryFact {
                                 Input = input, Name = name, Kind = "Number", Path = tree.get_Path(b) + "[" + index + "]",
                                 NonFinite = label, Reference = "", Single = total == 1
@@ -116,9 +169,17 @@ namespace GHErrorAssistant
                         Upstream = upstream, Single = !upstream && total == 1, Reference = "",
                         X = double.NaN, Y = double.NaN, Z = double.NaN
                     };
-                    try { Measure(item, fact, doc, snapshot, clock); }
+                    try { Measure(item, fact, doc, snapshot, clock, single); }
                     catch (Exception) { snapshot.Partial = true; }
-                    snapshot.Facts.Add(fact);
+                    if (single != null)
+                    {
+                        single.Kind = kind;
+                        single.Valid = fact.Valid;
+                        single.Closed = fact.Closed;
+                        single.Planar = fact.Planar;
+                        single.Solid = fact.Solid;
+                    }
+                    if (!output) snapshot.Facts.Add(fact);
                 }
                 if (!found || read >= MaxPerPort) break;
             }
@@ -138,7 +199,7 @@ namespace GHErrorAssistant
             return false;
         }
 
-        private static void Measure(object item, GeometryFact fact, RhinoDoc doc, GeometrySnapshot snapshot, Stopwatch clock)
+        private static void Measure(object item, GeometryFact fact, RhinoDoc doc, GeometrySnapshot snapshot, Stopwatch clock, PortFact single)
         {
             var goo = item as IGH_GeometricGoo;
             bool loaded = goo == null || goo.IsGeometryLoaded;
@@ -154,6 +215,7 @@ namespace GHErrorAssistant
             {
                 var v = vector.Value;
                 fact.Valid = v.IsValid;
+                if (single != null && v.IsValid) single.Length = v.Length;
                 if (v.IsValid) { fact.X = v.X; fact.Y = v.Y; fact.Z = v.Z; }
             }
             else
@@ -171,9 +233,21 @@ namespace GHErrorAssistant
                         fact.Closed = c.IsClosed;
                         if (snapshot.Tolerance > 0 && !double.IsInfinity(snapshot.Tolerance))
                             fact.Planar = c.IsPlanar(snapshot.Tolerance);
+                        if (single != null && clock.ElapsedMilliseconds < MaxMilliseconds &&
+                            snapshot.Operation is "Sweep 1" or "Sweep 2" or "Divide Curve" or "Pipe" or "Offset")
+                        {
+                            // GetLength can return 0 on failure. Only confirm zero on a degenerate bounding box.
+                            var box = c.GetBoundingBox(false);
+                            if (box.IsValid && box.Min == box.Max) single.Length = 0;
+                        }
                     }
                     else if (geometry is Brep b) fact.Solid = b.IsSolid;
-                    else if (geometry is Mesh m) fact.Closed = m.IsClosed;
+                    else if (geometry is Mesh m)
+                    {
+                        fact.Closed = m.IsClosed;
+                        if (single != null && snapshot.Operation == "Mesh Boolean" && clock.ElapsedMilliseconds < MaxMilliseconds)
+                            single.Manifold = m.IsManifold(true, out _, out _);
+                    }
                 }
                 else if (fact.Valid == true) snapshot.Partial = true;
             }

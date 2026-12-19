@@ -7,13 +7,19 @@ namespace GHErrorAssistant.GH2;
 
 internal sealed record AssistantPage(string Status, string Title, string Why, string Action,
     string Details, string[] Sources, int SourceIndex, bool CanLocateError, bool CanLocateSource,
-    bool CanCheck, bool CanBack, string[] Warnings, int WarningIndex, string CopyReport);
+    bool CanCheck, bool CanBack, string[] Warnings, int WarningIndex, string CopyReport)
+{
+    internal string[] Reporters { get; init; } = [];
+    internal int ReporterIndex { get; init; } = -1;
+}
 
 internal sealed class AssistantForm : Form
 {
     private readonly AssistantSession session = new();
     private readonly UITimer timer = new() { Interval = 0.5 };
     private readonly Label status = new() { Wrap = WrapMode.Word };
+    private readonly DropDown reporters = new() { Width = 180, ToolTip = "Inspect a selected object. Up to 32 are shown." };
+    private readonly Label heading = new() { Text = "GH Error Assistant", Font = new Font(SystemFont.Bold, 12) };
     private readonly DropDown warnings = new() { Width = 180, ToolTip = "Select a warning to investigate" };
     private readonly DropDown sources = new() { Width = 180, ToolTip = "Connected observations do not establish causality" };
     private readonly TextArea body = new() { ReadOnly = true, Wrap = true, Size = new Size(220, 100) };
@@ -42,7 +48,8 @@ internal sealed class AssistantForm : Form
         {
             Spacing = new Size(0, 6),
             Rows = {
-                new TableRow(new Label { Text = "GH Error Assistant", Font = new Font(SystemFont.Bold, 12) }),
+                new TableRow(heading),
+                new TableRow(reporters),
                 new TableRow(status),
                 new TableRow(warnings),
                 new TableRow(body) { ScaleHeight = true },
@@ -60,6 +67,11 @@ internal sealed class AssistantForm : Form
         back.Click += (_, _) => UpdatePage(session.Back);
         end.Click += (_, _) => UpdatePage(session.End);
         details.CheckedChanged += (_, _) => UpdatePage();
+        reporters.SelectedIndexChanged += (_, _) =>
+        {
+            int index = reporters.SelectedIndex;
+            if (!busy && index >= 0) UpdatePage(() => session.ChooseReporter(index));
+        };
         warnings.SelectedIndexChanged += (_, _) =>
         {
             int index = warnings.SelectedIndex;
@@ -135,6 +147,9 @@ internal sealed class AssistantForm : Form
             action?.Invoke();
             var next = session.Read();
             if (stopped || IsDisposed) return;
+            reporters.Visible = next.Reporters.Length > 1;
+            heading.Visible = !reporters.Visible;
+            SetOptions(reporters, next.Reporters, page?.Reporters, next.ReporterIndex, "Selected object");
             SetOptions(warnings, next.Warnings, page?.Warnings, next.WarningIndex, "No warning selected");
             SetOptions(sources, next.Sources, page?.Sources, next.SourceIndex, "No verified upstream candidate");
             page = next;
@@ -161,7 +176,7 @@ internal sealed class AssistantForm : Form
             status.Text = "Inspection unavailable";
             body.Text = "Check the active GH2 document and selection.";
             locate.Enabled = upstream.Enabled = check.Enabled = back.Enabled = copy.Enabled = false;
-            warnings.Enabled = sources.Enabled = false;
+            reporters.Enabled = warnings.Enabled = sources.Enabled = false;
         }
         finally { busy = false; }
     }

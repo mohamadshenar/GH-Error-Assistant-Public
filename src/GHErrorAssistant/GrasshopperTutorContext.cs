@@ -27,8 +27,7 @@ namespace GHErrorAssistant
                     if (c.Boundary == null)
                     {
                         c.Geometry = GrasshopperGeometry.Capture(component);
-                        c.Geometry.Operation = GeometryInspection.Identify(component.ComponentGuid, component.GetType().Assembly.GetName().Name);
-                        if (c.Geometry.Partial && c.Geometry.Facts.Count > 0) c.InspectionPartial = true;
+                        if (c.Geometry.Partial && (c.Geometry.Facts.Count > 0 || c.Geometry.Outputs.Count > 0)) c.InspectionPartial = true;
                     }
                     c.InputDescriptions.AddRange(inputs.Take(8).Select(p => p.Name + " (" + ParameterTypeMetadata.Describe(() => p.Type) + "): " + p.Description));
                     if (component.Params.Input.Count > 32) c.InspectionPartial = true;

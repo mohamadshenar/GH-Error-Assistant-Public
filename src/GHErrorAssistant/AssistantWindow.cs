@@ -72,7 +72,7 @@ namespace GHErrorAssistant
         }
         private AssistantWindow()
         {
-            Title = "GH Error Assistant · 3.2 dev";
+            Title = "GH Error Assistant · 3.2";
             ClientSize = new Size(UiLayoutPolicy.DefaultWidth, UiLayoutPolicy.DefaultHeight);
             MinimumSize = new Size(UiLayoutPolicy.MinimumWidth, UiLayoutPolicy.MinimumHeight);
             Padding = new Padding(UiLayoutPolicy.Inset);
@@ -412,7 +412,14 @@ namespace GHErrorAssistant
                 next = ProblemSelection.Distinct(next);
                 string state = selected.Count + " selected • " + next.Count + (next.Count == 1 ? " message" : " messages") +
                     (truncated || selected.Count > 200 ? " • Selection scan limited; narrow the selection to inspect the remaining objects." : "");
-                if (next.Count == 0) { Empty(state + "\nNo runtime warnings or errors in the inspected selection."); return; }
+                if (next.Count == 0)
+                {
+                    var observation = !truncated && selected.Count == 1 && session == null
+                        ? GrasshopperGeometry.SilentObservation(selected[0] as IGH_Component) : null;
+                    Empty(state + "\nNo runtime warnings or errors in the inspected selection." +
+                        (observation == null ? "" : "\nInput observation · " + observation));
+                    return;
+                }
                 var previous = messages.SelectedIndex >= 0 && messages.SelectedIndex < reports.Count ? reports[messages.SelectedIndex] : null;
                 int oldIndex = previous == null ? 0 : next.FindIndex(r => r.OwnerId == previous.OwnerId && r.FocusInputId == previous.FocusInputId && r.Severity == previous.Severity && r.Message == previous.Message);
                 oldIndex = Math.Max(0, oldIndex);
@@ -477,3 +484,7 @@ namespace GHErrorAssistant
         }
     }
 }
+
+
+
+

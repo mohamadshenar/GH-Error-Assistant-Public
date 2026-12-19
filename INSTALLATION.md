@@ -1,7 +1,4 @@
-# Preview installation and rollback
+# Windows installation
+Use Rhino 9.1 or later in the Rhino 9 series with .NET 10. In PackageManager select gh-error-assistant 3.2.0 and restart Rhino. The same package includes GH1 and GH2. Do not install a second manual copy. If you already have the preview, choose the stable version explicitly.
 
-Use Windows with Rhino 9.1 and the default .NET 10 runtime. Keep the verified stable package and checksum outside all plug-in folders. Close Rhino before changing files.
-
-For a published preview, open Rhino PackageManager, enable **Include pre-releases** and verify the exact package, editor and version before installing. The combined **gh-error-assistant** preview contains a GH1 GHA and a separate GH2 RHP. If the preview is absent, keep the stable version. Avoid duplicate standalone packages.
-
-Restart Rhino and open the target editor. Use a disposable document and check the Error Assistant menu. Avoid combining manual and package installations of the same extension. To revert, remove only the preview through its installation channel, restore the verified prior version and restart Rhino.
+Open Grasshopper or GH2 and choose Error Assistant → Open Assistant. If missing, check the active version and restart. To roll back, uninstall 3.2.0 with PackageManager and reinstall 3.1.0 for GH1 only. Restart before opening work.

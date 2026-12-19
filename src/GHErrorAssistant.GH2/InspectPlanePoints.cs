@@ -13,7 +13,7 @@ public sealed class InspectPlanePoints : Component
 {
     public InspectPlanePoints() : base(new Nomen("Inspect Plane Points",
         "Check whether three points define a plane at the current tolerance.",
-        "Error Assistant", "Geometry", 0, Rank.Normal, "Inspect Plane Points")) { }
+        "Error Assistant", "Geometry", 0, Rank.Hidden, "Inspect Plane Points")) { }
     public InspectPlanePoints(IReader reader) : base(reader) { }
 
     protected override void AddInputs(InputAdder inputs)

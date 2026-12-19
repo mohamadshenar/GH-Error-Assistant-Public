@@ -19,13 +19,15 @@ namespace GHErrorAssistant.Core
         public string Units;
         public bool Partial;
         public readonly List<GeometryFact> Facts = new();
+        public readonly List<PortFact> Inputs = new(), Outputs = new();
+        public readonly Dictionary<int,Guid> OutputIds = new();
         public readonly Dictionary<int,string> Expected = new();
         public readonly Dictionary<int,Guid> PortIds = new();
         public string Operation;
 
         internal string Describe()
         {
-            if (Facts.Count == 0) return "";
+            if (Facts.Count == 0 && Inputs.Count == 0 && Outputs.Count == 0) return "";
             string Row(GeometryFact f)
             {
                 string status = f.Valid == true ? "valid" : f.Valid == false ? "invalid" : "validity unknown";
@@ -37,9 +39,12 @@ namespace GHErrorAssistant.Core
                 return f.Name + input + " · " + (f.Upstream ? "source " : "received ") + f.Kind + " " + f.Path +
                     " (" + status + "). " + f.Reference;
             }
-            return string.Join("\n", Facts.Select(Row)) +
+            string Port(PortFact p) => p.Name + " " + p.Count + (p.Valid == false ? " (invalid)" : "");
+            return string.Join("\n", Facts.Select(Row)
+                .Concat(Inputs.Count > 0 ? new[] { "Cached inputs: " + string.Join(", ", Inputs.Select(Port)) } : Array.Empty<string>())
+                .Concat(Outputs.Count > 0 ? new[] { "Cached outputs: " + string.Join(", ", Outputs.Select(Port)) } : Array.Empty<string>())) +
                 (Tolerance > 0 && double.IsFinite(Tolerance) ? $"\nTolerance {Tolerance:G6} {Units}." : "") +
-                (Partial ? " Incomplete sample." : "") + " Input checks do not establish the cause.";
+                (Partial ? " Incomplete sample." : "") + " These checks do not establish the cause.";
         }
     }
 
@@ -59,6 +64,19 @@ namespace GHErrorAssistant.Core
             ("SurfaceComponents", "a7a41d0a-2188-4f7a-82cc-1a2c4e4ec850") => "Loft",
             ("SurfaceComponents", "7c0523e8-79c9-45a2-8777-cf0d46bc5432") => "Volume",
             ("SurfaceComponents", "86b28a7e-94d9-4791-8306-e13e10d5f8d5") => "Area",
+            ("SurfaceComponents", "bb6666e7-d0f4-41ec-a257-df2371619f13") => "Sweep 1",
+            ("SurfaceComponents", "75164624-395a-4d24-b60b-6bf91cab0194") => "Sweep 2",
+            ("SurfaceComponents", "57b2184c-8931-4e70-9220-612ec5b3809a") => "Patch",
+            ("SurfaceComponents", "fab11c30-2d9c-4d15-ab3c-2289f1ae5c21") => "Boolean Difference",
+            ("SurfaceComponents", "7db14002-c09c-4d7b-9f80-e4e2b00dfa1d") => "Surface Split",
+            ("SurfaceComponents", "adeadd58-4e28-46ed-853a-b590507d892e") => "Pipe",
+            ("SurfaceComponents", "353b206e-bde5-4f02-a913-b3b8a977d4b9") => "Evaluate Surface",
+            ("SurfaceComponents", "88060a82-0bf7-46bb-9af8-bdc860cf7e1d" or "4f3147f4-9fcd-4a7e-be0e-b1841caa5f97"
+                or "95aef4f6-66fc-477e-b8f8-32395a837831") => "Mesh Boolean",
+            ("CurveComponents", "c92cdfc8-3df8-4c4e-abc1-ede092a0aa8a" or "2f407944-81c3-4062-a485-276454ec4b8c") => "Fillet",
+            ("CurveComponents", "1a38d325-98de-455c-93f1-bca431bc1243") => "Offset",
+            ("VectorComponents", "2162e72e-72fc-4bf8-9459-d4d82fa8aa14") => "Divide Curve",
+            ("TriangulationComponents", "1eb4f6ff-3547-4184-bead-1b01e7cfd668") => "Delaunay Mesh",
             _ => null
         };
 
@@ -68,10 +86,10 @@ namespace GHErrorAssistant.Core
         {
             if (Diagnostics.TechnicalException.Category(message) != Diagnostics.RuntimeCategory.Unknown) return null;
             var specific = For(c, message);
-            if (specific != null || c?.Geometry == null || c.Direction == "output" ||
-                string.IsNullOrWhiteSpace(message) || c.Geometry.Facts.Count == 0 ||
-
+            if (specific != null || c?.Geometry == null || string.IsNullOrWhiteSpace(message) ||
                 TutorEngine.ExplainBase(message, c).Kind != "unknown") return specific;
+            var operation = OperationAdvice(c);
+            if (operation != null || c.Direction == "output") return operation;
             var items = c.Geometry.Facts.Where(f => !f.Upstream &&
                 (c.ParameterId == Guid.Empty || c.Geometry.PortIds.TryGetValue(f.Input,out var id) && c.ParameterId == id)).ToList();
             if (items.Count == 0) return null;
@@ -93,6 +111,31 @@ namespace GHErrorAssistant.Core
                     "Compare item " + selected.Path + " with its source. Test the item on its own in a copy of the definition before changing your geometry.",
                 Expected = "Check the intended output after recomputing, then use Check Again.",
                 Detail = c.Geometry.Describe(), Category = "geometry-observation"
+            };
+        }
+
+        private static GeometryAdvice OperationAdvice(TutorContext c)
+        {
+            var s = c.Geometry;
+            bool output = c.Direction == "output";
+            int focus = -1;
+            if (c.ParameterId != Guid.Empty)
+            {
+                var ids = output ? s.OutputIds : s.PortIds;
+                foreach (var pair in ids)
+                    if (pair.Value == c.ParameterId) { focus = pair.Key; break; }
+                if (focus < 0) return null;
+            }
+            var result = output
+                ? OperationChecks.Evaluate(s.Operation, Array.Empty<PortFact>(), s.Outputs.Where(p => p.Index == focus).ToList(), true)
+                : OperationChecks.Evaluate(s.Operation, s.Inputs, s.Outputs, true, focus);
+            if (result == null) return null;
+            var port = result.Output >= 0 ? s.Outputs.Find(p => p.Index == result.Output)
+                : s.Inputs.Find(p => p.Index == result.Input);
+            return new GeometryAdvice {
+                Location = c.Component + (port == null ? "" : " → " + port.Name + (result.Output >= 0 ? " output" : " input")),
+                Category = "geometry-observation", Finding = result.Finding, Why = result.Why, Action = result.Action,
+                Expected = "Recompute and inspect the result before using Check Again.", Detail = s.Describe()
             };
         }
 

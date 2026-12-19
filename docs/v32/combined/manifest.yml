@@ -1,8 +1,8 @@
 name: gh-error-assistant
-version: 3.2.0-dev.7
+version: 3.2.0
 authors:
   - GH Error Assistant contributors
-description: Preview for Rhino 9.1+ on Windows with .NET 10. Offline geometry and input checks in Grasshopper 1 and an experimental Grasshopper 2 selection assistant. Coverage depends on the component and available results.
+description: For Rhino 9.1+ on Windows with .NET 10. Offline geometry and input checks in Grasshopper 1 and a Grasshopper 2 selection assistant. Coverage depends on the component and available results.
 url: https://github.com/mohamadshenar/GH-Error-Assistant-Public
 icon: logo.png
 keywords:

@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Text;
+using GHErrorAssistant.Core;
 using Grasshopper2.Components;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.UI;
+using Grasshopper2.Data.Meta;
 
 namespace GHErrorAssistant.GH2;
 
@@ -38,7 +40,7 @@ internal static class GraphReader
         try
         {
             if (doc == null || !ReferenceEquals(doc, Active)) return Array.Empty<IDocumentObject>();
-            return doc.Objects.SelectedObjects.Take(32)
+            return doc.Objects.SelectedObjects.Take(33)
                 .Where(o => (o is Component || o is IParameter) && Live(doc,o)).ToArray();
         }
         catch (Exception) { return Array.Empty<IDocumentObject>(); }
@@ -59,13 +61,53 @@ internal static class GraphReader
     {
         internal string Key => Port + " · " + Severity + " · " + Text;
     }
+    // Resolve against the captured document only. Lookup failure is not a missing ID.
+    internal static bool ReferenceExists(Rhino.RhinoDoc model, Guid id)
+    {
+        if (Rhino.RhinoApp.InvokeRequired || model == null || id == Guid.Empty)
+            throw new InvalidOperationException("Reference lookup requires a UI-thread model and an ID.");
+        var item = model.Objects.FindId(id);
+        return item != null && !item.IsDeleted;
+    }
+
     sealed class Facts
     {
         internal readonly List<Notice> Notices = new();
         internal bool Partial, Fresh = true;
         internal string Hint, ValueObservation;
+        internal readonly HashSet<string> MissingReferences = new();
         internal readonly Dictionary<int,string> Observations = new();
         internal readonly StringBuilder Details = new();
+
+        // A metadata GUID is a reference lead, not proof that the cached shape still
+        // equals a Rhino object. Resolve only from the UI thread, never bake/load.
+        void Reference(Grasshopper2.Data.ITree tree, string label, int index)
+        {
+            if (tree == null || index < 0 || tree.MetaCount == 0) return;
+            try
+            {
+                if (Rhino.RhinoApp.InvokeRequired || tree.PathCount > 64)
+                { Partial=true; return; }
+                var model=Rhino.RhinoDoc.ActiveDoc;
+                if (model==null) { Partial=true; return; }
+                int sampled=0, found=0, missing=0;
+                foreach (var pear in tree.AllPears.Take(6)) {
+                    sampled++;
+                    if (pear?.Meta == null || !pear.Meta.HasReferenceId(out Guid id) || id==Guid.Empty) continue;
+                    if (!ReferenceExists(model,id)) missing++;
+                    else found++;
+                }
+                if (sampled < tree.ItemCount) Partial=true;
+                if (found+missing==0) return;
+                Details.Append($" · Rhino IDs sampled: {found} found, {missing} absent in the active model. Shape equality not tested.");
+                if (missing>0 && !Observations.ContainsKey(index)) {
+                    Observations[index]=$"{label} has {missing} sampled Rhino reference(s) not found in the active model.";
+                    MissingReferences.Add(Observations[index]);
+                    ValueObservation ??= Observations[index];
+                }
+            }
+            catch (Exception) { Partial=true; }
+        }
 
         internal void Read(IDocumentObject obj, string label, int index, bool messagesOnly)
         {
@@ -128,6 +170,7 @@ internal static class GraphReader
                         Details.Append(" · ").Append(observation);
                     }
                 }
+                Reference(tree,label,index);
             }
             var msgs = data.Messages;
             if (msgs != null)
@@ -140,7 +183,7 @@ internal static class GraphReader
         }
     }
 
-    static Facts Inspect(IDocumentObject obj, bool messagesOnly, double tolerance)
+    static Facts Inspect(IDocumentObject obj, bool messagesOnly, double tolerance, IParameter via = null)
     {
         var facts = new Facts();
         facts.Read(obj,"Node · " + Label(obj),-1,messagesOnly);
@@ -151,7 +194,8 @@ internal static class GraphReader
             for (int i=0; i<Math.Min(MaxPorts,p.InputCount); i++)
                 facts.Read(p.Input(i),$"Input {i+1} · " + Label(p.Input(i)),i,messagesOnly);
             for (int i=0; i<Math.Min(MaxPorts,p.OutputCount); i++)
-                facts.Read(p.Output(i),$"Output {i+1} · " + Label(p.Output(i)),-2-i,messagesOnly);
+                if (via == null || ReferenceEquals(via,p.Output(i)))
+                    facts.Read(p.Output(i),$"Output {i+1} · " + Label(p.Output(i)),-2-i,messagesOnly);
             if (!messagesOnly && facts.Fresh && p.Inputs.Take(MaxPorts).All(input => input.State.Phase == Phase.Completed))
                 facts.Hint = InspectNode.CheckInputs(c,tolerance,false);
         }
@@ -186,10 +230,13 @@ internal static class GraphReader
             var notice = first.Notices.FirstOrDefault(m=>m.Key==key) ??
                 first.Notices.OrderByDescending(m=>m.Severity=="Error").FirstOrDefault();
             bool partial = first.Partial;
+            var check = root is Component reporter && first.Fresh
+                ? OperationAdapter.Evaluate(reporter,tolerance,notice != null,notice?.Input ?? -1,ref partial) : null;
             var details = new StringBuilder().Append(name).Append(" · ").AppendLine(root.InstanceId.ToString()).Append(first.Details);
             var candidates = new List<GraphCandidate>();
-            var queue = new Queue<(IDocumentObject Obj,int Depth,string Path)>();
+            var queue = new Queue<(IDocumentObject Obj,int Depth,string Path,IParameter Via)>();
             var seen = new HashSet<Guid> {root.InstanceId};
+            var firstPort = new Dictionary<Guid,IParameter>();
             var clock = Stopwatch.StartNew();
             int edges = 0;
             void Enqueue(IParameter input,int depth,string path)
@@ -202,8 +249,14 @@ internal static class GraphReader
                     var owner = source?.FoundingObject ?? source;
                     if (source == null || !ReferenceEquals(source.Document,doc) || !Live(doc,owner))
                     { partial=true; continue; }
-                    if (!seen.Add(owner.InstanceId)) continue;
-                    queue.Enqueue((owner,depth,Label(owner)+" ["+Label(source)+"] → "+Label(input)+" on "+path));
+                    if (!seen.Add(owner.InstanceId))
+                    {
+                        // The node budget is per owner. Do not imply all its outputs were inspected.
+                        if (!ReferenceEquals(firstPort.GetValueOrDefault(owner.InstanceId),source)) partial=true;
+                        continue;
+                    }
+                    firstPort[owner.InstanceId]=source;
+                    queue.Enqueue((owner,depth,Label(owner)+" ["+Label(source)+"] → "+Label(input)+" on "+path,source));
                 }
             }
             void Follow(IDocumentObject node,int depth,string path,int focus)
@@ -220,15 +273,18 @@ internal static class GraphReader
             while (queue.Count>0)
             {
                 if (clock.ElapsedMilliseconds >= 40 || details.Length >= 24000) { partial=true; break; }
-                var (obj,depth,path) = queue.Dequeue();
+                var (obj,depth,path,via) = queue.Dequeue();
                 try
                 {
-                    var facts = Inspect(obj,false,tolerance);
+                    var facts = Inspect(obj,false,tolerance,via);
                     partial |= facts.Partial || !facts.Fresh;
                     details.AppendLine(path).Append(facts.Details);
                     if (!facts.Fresh) continue;
                     var m = facts.Notices.OrderByDescending(n=>n.Severity=="Error").FirstOrDefault();
-                    var issue = facts.Hint ?? facts.ValueObservation ?? (m == null ? null : m.Port+" · "+m.Severity+" "+m.Text);
+                    var result = obj is Component upstream
+                        ? OperationAdapter.Evaluate(upstream,tolerance,m != null,m?.Input ?? -1,ref partial,via) : null;
+                    var issue = (m == null || m.Input == -1 ? facts.Hint : null) ?? result?.Text ??
+                        (m == null || m.Input == -1 ? facts.ValueObservation : facts.Observations.GetValueOrDefault(m.Input)) ?? (m == null ? null : m.Port+" · "+m.Severity+" "+m.Text);
                     if (!string.IsNullOrWhiteSpace(issue))
                         candidates.Add(new GraphCandidate(obj.InstanceId,Label(obj),issue,path,depth));
                     Follow(obj,depth+1,path,-1);
@@ -241,10 +297,12 @@ internal static class GraphReader
             // Preserve the node-wide inspection in the report for independent review.
             var scoped = notice != null && notice.Input != -1;
             if (first.Hint != null) details.Append("Node input check · ").AppendLine(first.Hint);
+            if (check != null) details.Append("Port check · ").AppendLine(check.Text);
             var hint = scoped ? null : first.Hint;
+            if (hint != null) check = null;
             var value = scoped ? first.Observations.GetValueOrDefault(notice.Input) : first.ValueObservation;
-            bool issueHere = notice != null || hint != null || value != null;
-            string finding = hint ?? value ??
+            bool issueHere = check != null || notice != null || hint != null || value != null;
+            string finding = hint ?? check?.Finding ?? value ??
                 (notice != null ? notice.Port+" reported "+(notice.Severity=="Error"?"an error.":"a warning.") :
                 candidates.Count>0 ? "A connected source needs checking." :
                 partial ? "No issue confirmed in this sample." : "No current warning or error found.");
@@ -254,6 +312,15 @@ internal static class GraphReader
                 candidates.Count>0 ? "Inspect " + candidates[0].Name + " and its inputs before changing this node." :
                 issueHere ? "Inspect the input values and the first empty or invalid result. Then use Check Again." :
                 "Compare the output with your expected result.";
+            if (check != null)
+            {
+                why = check.Why;
+                action = check.Action;
+            }
+            if (value != null && finding == value && first.MissingReferences.Contains(value)) {
+                why = "Cached geometry may still produce a result. An ID alone cannot verify the source shape.";
+                action = "Check the active Rhino model and the referenced object before selecting a replacement.";
+            }
             if (!first.Fresh)
             {
                 finding = "The selected data is not current.";

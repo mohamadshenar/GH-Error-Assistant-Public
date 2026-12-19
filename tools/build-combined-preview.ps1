@@ -1,7 +1,7 @@
 param([string]$YakPath='C:/Program Files/Rhino 9/System/Yak.exe')
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
-$version='3.2.0-dev.7'
+$version='3.2.0'
 $stage=Join-Path $root ('artifacts/combined/'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $stage -Force|Out-Null
 . "$PSScriptRoot/release-paths.ps1"

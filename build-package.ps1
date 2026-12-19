@@ -1,7 +1,7 @@
 param([string]$GhaPath, [string]$SourceCommit, [string]$ExpectedSha256)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$version = '3.2.0-dev.7'
+$version = '3.2.0'
 if (!$GhaPath) { $GhaPath = Join-Path $root 'src/GHErrorAssistant/bin/Release/net10.0-windows/GHErrorAssistant.gha' }
 if (!(Test-Path -LiteralPath $GhaPath)) { throw 'Build Release before packaging.' }
 $hash = (Get-FileHash -LiteralPath $GhaPath -Algorithm SHA256).Hash

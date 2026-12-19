@@ -30,6 +30,7 @@ src/GHErrorAssistant.GH2/GraphReader.cs
 src/GHErrorAssistant.GH2/InspectBoundary.cs
 src/GHErrorAssistant.GH2/InspectNode.cs
 src/GHErrorAssistant.GH2/InspectPlanePoints.cs
+src/GHErrorAssistant.GH2/OperationAdapter.cs
 src/GHErrorAssistant.GH2/README.md
 src/GHErrorAssistant.GH2/ToleranceNote.cs
 src/GHErrorAssistant/AssistantComponent.cs
@@ -64,6 +65,7 @@ src/GHErrorAssistant/GuidedTroubleshooting.cs
 src/GHErrorAssistant/InspectionSampling.cs
 src/GHErrorAssistant/LocateNavigation.cs
 src/GHErrorAssistant/LocatePolicy.cs
+src/GHErrorAssistant/OperationChecks.cs
 src/GHErrorAssistant/ParameterTypeMetadata.cs
 src/GHErrorAssistant/RepairVerification.cs
 src/GHErrorAssistant/ReportLayoutLifetime.cs
@@ -90,6 +92,7 @@ tests/GHErrorAssistant.Tests/GuidedRepairTests.cs
 tests/GHErrorAssistant.Tests/HostWarningCompatibilityTests.cs
 tests/GHErrorAssistant.Tests/LocateNavigationTests.cs
 tests/GHErrorAssistant.Tests/NavigationEvidenceTests.cs
+tests/GHErrorAssistant.Tests/OperationChecksTests.cs
 tests/GHErrorAssistant.Tests/ParameterTypeMetadataTests.cs
 tests/GHErrorAssistant.Tests/PlainLanguage30Tests.cs
 tests/GHErrorAssistant.Tests/PointConfigurationTests.cs

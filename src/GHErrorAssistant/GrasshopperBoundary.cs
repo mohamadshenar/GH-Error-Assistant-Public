@@ -64,6 +64,9 @@ namespace GHErrorAssistant
                     " cached items. Loop intersections and shared planes were not tested.";
                 if (edge.VolatileDataCount > 1)
                     result.Why += " This is one sampled edge. The warning does not identify the failing loop.";
+                if (component.Phase == GH_SolutionPhase.Computed && component.Params.Output.Count == 1 &&
+                    component.Params.Output[0].GetType().Assembly == typeof(GH_Curve).Assembly)
+                    result.Detail += " Cached surface output items: " + component.Params.Output[0].VolatileDataCount + ".";
                 try { result.Detail += ReferenceEvidence(edge, doc, tolerance, clock); }
                 catch (Exception) { result.Detail += " Rhino source comparison unavailable."; }
                 return result;

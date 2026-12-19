@@ -22,7 +22,7 @@ public sealed class AssistantPlugin : Grasshopper2.Framework.Plugin
 [IoId("189679a1-1a02-4292-b423-83ed8a827582")]
 public sealed class InspectBoundary : Component
 {
-    public InspectBoundary() : base(new Nomen("Inspect Boundary", "Check one loop for a planar surface.", "Error Assistant", "Geometry", 0, Rank.Normal, "Inspect Boundary")) { }
+    public InspectBoundary() : base(new Nomen("Inspect Boundary", "Check one loop for a planar surface.", "Error Assistant", "Geometry", 0, Rank.Hidden, "Inspect Boundary")) { }
     public InspectBoundary(IReader reader) : base(reader) { }
 
     protected override void AddInputs(InputAdder inputs) =>

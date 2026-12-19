@@ -8,4 +8,4 @@ Compile-time NuGet references: RhinoCommon and Grasshopper 8.19.25132.1001. SDK/
 
 Rhino is separately licensed. No assumption is made that vendor SDKs are MIT merely because project code is MIT. Re-review redistribution terms before adding any dependency to the package.
 
-The GH2 preview references McNeel Grasshopper2 and GrasshopperIO from the host installation. No host SDK binaries are included.
+The GH2 package references McNeel Grasshopper2 and GrasshopperIO from the host installation. No host SDK binaries are included.

@@ -18,7 +18,7 @@ internal sealed class AssistantSession : IDisposable
     private int source = -1;
     private bool pinned, verifying, disposed, stale;
     private SolutionId last, baselineId;
-    private bool hadIssue, saved;
+    private bool hadIssue, saved, requireChoice;
 
     private static AssistantPage Empty(string title, string action, bool back = false) =>
         new("GH2 · Waiting", title, "", action, "", [], -1, false, false, false, back, [], -1, "");
@@ -39,6 +39,7 @@ internal sealed class AssistantSession : IDisposable
     {
         var previouslySelected = source >= 0 && source < (current?.Candidates.Length ?? 0)
             ? current.Candidates[source].Id : Guid.Empty;
+        var oldTarget = source >= 0 && source < targets.Length ? targets[source] : null;
         var next = GraphReader.Capture(doc, item, selected);
         if (next == null || !next.Fresh || !Live(doc,item,id)) { stale = true; return; }
         var available = GraphReader.Warnings(doc,item);
@@ -57,7 +58,11 @@ internal sealed class AssistantSession : IDisposable
         targets = refs;
         selected = next.SelectedKey;
         source = Array.FindIndex(next.Candidates, c => c.Id == previouslySelected);
-        if (source < 0 && targets.Length > 0) source = 0;
+        // A vanished source must never silently retarget Locate to a different object.
+        if (source >= 0 && (oldTarget == null || !oldTarget.TryGetTarget(out var oldObject) ||
+            !Live(doc,oldObject,previouslySelected))) source = -1;
+        if (targets.Length > 0 && (previouslySelected == Guid.Empty && !requireChoice)) source = 0;
+        requireChoice = source < 0 && targets.Length > 0;
         stale = false;
         notice = "";
     }
@@ -67,6 +72,30 @@ internal sealed class AssistantSession : IDisposable
         item = null;
         return source >= 0 && source < targets.Length && targets[source].TryGetTarget(out item)
             && Live(doc,item,current.Candidates[source].Id);
+    }
+
+    // Keep a bounded weak selection while Locate changes canvas selection. Switching
+    // reporters starts a fresh diagnosis; never transfer source IDs or baselines.
+    private sealed record Choice(Guid Id, WeakReference<IDocumentObject> Object);
+    private Choice[] batch = [];
+    private bool limited;
+
+    private void SetReporter(Document doc, IDocumentObject item)
+    {
+        ResetDiagnosis();
+        origin = new(doc);
+        reporter = new(item);
+        id = item.InstanceId;
+    }
+
+    internal void ChooseReporter(int index)
+    {
+        if (disposed || index < 0 || index >= batch.Length || origin == null ||
+            !origin.TryGetTarget(out var doc)) return;
+        var choice = batch[index];
+        if (!choice.Object.TryGetTarget(out var item) || !Live(doc,item,choice.Id) ||
+            (!pinned && !GraphReader.Selected(doc).Any(o => ReferenceEquals(o,item)))) return;
+        if (choice.Id != id) SetReporter(doc,item);
     }
 
     internal AssistantPage Read()
@@ -79,68 +108,83 @@ internal sealed class AssistantSession : IDisposable
             if (!pinned)
             {
                 var picked = GraphReader.Selected(doc);
-                if (picked.Length != 1)
+                if (picked.Length == 0)
                 {
                     End();
-                    return Empty(picked.Length == 0 ? "Select a component." : "Select one component at a time.",
-                        "Choose a node on the GH2 canvas to see its inputs, outputs and messages.");
+                    return Empty("Select a component.", "Choose nodes on the GH2 canvas to see their inputs, outputs and messages.");
                 }
-                if (!Resolve(out _,out var old) || !ReferenceEquals(old,picked[0]))
-                {
-                    End();
-                    origin = new(doc); reporter = new(picked[0]); id = picked[0].InstanceId;
-                }
+                limited = picked.Length > 32;
+                batch = picked.Take(32).Select(o => new Choice(o.InstanceId,new(o))).ToArray();
+                if (!Resolve(out _,out var old) || !batch.Any(c=>c.Id==old.InstanceId))
+                    SetReporter(doc,picked[0]);
             }
-            if (!Resolve(out _,out var root))
-                return Empty("The original target is unavailable.", "Return to the original document or end this session and select another node.", verifying);
-            if (root.Phase is not (Phase.Completed or Phase.Faulted) || doc.Solution.State.Phase != SolutionPhase.Completed)
-                stale = true;
-            else if (current == null || stale || root.State.RelevantId != last) Refresh(doc,root);
-            if (current == null || stale)
-                return Empty("Waiting for a current solution.", "Recompute in Grasshopper. The assistant will refresh automatically.", verifying);
-            var c = current;
-            string title = c.Finding, why = c.Why, action = c.Action;
-            var status = c.Severity + " · " + c.Name + (c.Partial ? " · partial" : "");
-            if (verifying)
+            var page = Diagnosis();
+            if (batch.Length < 2 || origin == null || !origin.TryGetTarget(out var original) ||
+                !ReferenceEquals(doc,original)) return page;
+            var labels = batch.Select((choice,i) =>
             {
-                status = "Check Again · " + c.Name + (c.Partial ? " · partial" : "");
-                if (!last.IsValid || last == baselineId)
-                {
-                    title = "No new result for this component.";
-                    why = "The last diagnosis is saved. A new solution is required to verify a repair.";
-                    action = "Recompute in Grasshopper, or go back to inspect the last finding.";
-                }
-                else if (hadIssue && !c.HasIssue && !c.Partial)
-                {
-                    title = "The previous issue is no longer reported.";
-                    why = "The intended result is still unverified.";
-                    action = "Inspect the actual output and compare it to the result you wanted.";
-                }
-                else if (hadIssue && c.HasIssue && !string.IsNullOrEmpty(baselineKey) && baselineKey != c.SelectedKey)
-                    title = "A different issue is now reported. " + title;
-                else if (c.Partial && !c.HasIssue) title = "The check is incomplete. Verify the output manually.";
-            }
-            string details = c.Original + "\n" + c.Details + "\nComponent ID " + c.Id;
-            if (verifying && hadIssue && !string.IsNullOrEmpty(baseline)) details += "\nSaved baseline only\n" + baseline;
-            var candidates = c.Candidates.Select(x => $"Possible source · {x.Name} · {x.Depth} wire(s)").ToArray();
-            if (source >= 0) details += "\nPossible source · " + c.Candidates[source].Finding + "\n" + c.Candidates[source].Path;
-            if (source >= 0 && !verifying)
-            {
-                var lead = c.Candidates[source];
-                why += "\nPossible source · " + lead.Name + " · " + lead.Finding;
-                if (source > 0) action = "Inspect the selected source and compare its output with the receiving input.";
-            }
-            if (!string.IsNullOrEmpty(notice)) status = notice;
-            return new(status,title,why,action,details,candidates,source,true,HasSource(doc,out _),true,verifying,
-                warnings, Array.IndexOf(warnings,c.SelectedKey), string.Join("\n",status,title,why,action,details));
+                var name = choice.Object.TryGetTarget(out var item) && Live(doc,item,choice.Id)
+                    ? (string.IsNullOrWhiteSpace(item.DisplayName) ? item.Nomen.Name : item.DisplayName)
+                    : "Unavailable";
+                return $"{i+1}/{batch.Length}{(limited ? "+" : "")} · {name} · {choice.Id.ToString("N")[..8]}";
+            }).ToArray();
+            return page with { Reporters = labels, ReporterIndex = Array.FindIndex(batch,c=>c.Id==id) };
         }
         catch (Exception) { stale = true; return Empty("Inspection unavailable.", "Check the active document and recompute manually.", verifying); }
+    }
+
+    private AssistantPage Diagnosis()
+    {
+        if (!Resolve(out var doc,out var root))
+            return Empty("The original target is unavailable.", "Return to the original document or end this session and select another node.", verifying);
+        if (root.Phase is not (Phase.Completed or Phase.Faulted) || doc.Solution.State.Phase != SolutionPhase.Completed)
+            stale = true;
+        else if (current == null || stale || root.State.RelevantId != last) Refresh(doc,root);
+        if (current == null || stale)
+            return Empty("Waiting for a current solution.", "Recompute in Grasshopper. The assistant will refresh automatically.", verifying);
+        var c = current;
+        string title = c.Finding, why = c.Why, action = c.Action;
+        var status = c.Severity + " · " + c.Name + (c.Partial ? " · partial" : "");
+        if (verifying)
+        {
+            status = "Check Again · " + c.Name + (c.Partial ? " · partial" : "");
+            if (!last.IsValid || last == baselineId)
+            {
+                title = "No new result for this component.";
+                why = "The last diagnosis is saved. A new solution is required to verify a repair.";
+                action = "Recompute in Grasshopper, or go back to inspect the last finding.";
+            }
+            else if (hadIssue && !c.HasIssue && !c.Partial)
+            {
+                title = "The previous issue is no longer reported.";
+                why = "The intended result is still unverified.";
+                action = "Inspect the actual output and compare it to the result you wanted.";
+            }
+            else if (hadIssue && c.HasIssue && !string.IsNullOrEmpty(baselineKey) && baselineKey != c.SelectedKey)
+                title = "A different issue is now reported. " + title;
+            else if (c.Partial && !c.HasIssue) title = "The check is incomplete. Verify the output manually.";
+        }
+        string details = c.Original + "\n" + c.Details + "\nComponent ID " + c.Id;
+        if (verifying && hadIssue && !string.IsNullOrEmpty(baseline)) details += "\nSaved baseline only\n" + baseline;
+        var candidates = c.Candidates.Select((x,i) => $"Possible source {i+1} · {x.Name} · {x.Depth} wire(s)").ToArray();
+        if (source >= 0) details += "\nPossible source · " + c.Candidates[source].Finding + "\n" + c.Candidates[source].Path;
+        if (source >= 0 && !verifying)
+        {
+            var lead = c.Candidates[source];
+            why += "\nPossible source · " + lead.Name + " · " + lead.Finding;
+            if (source > 0) action = "Inspect the selected source and compare its output with the receiving input.";
+        }
+        if (requireChoice) action = "The last source changed. Choose a current source to locate.";
+        if (!string.IsNullOrEmpty(notice)) status = notice;
+        return new(status,title,why,action,details,candidates,source,true,HasSource(doc,out _),true,verifying,
+            warnings, Array.IndexOf(warnings,c.SelectedKey), string.Join("\n",status,title,why,action,details));
     }
 
     internal void Choose(int index)
     {
         if (index < 0 || index >= targets.Length) return;
         source = index;
+        requireChoice = false;
         notice = "";
     }
 
@@ -197,9 +241,16 @@ internal sealed class AssistantSession : IDisposable
 
     internal void End()
     {
+        batch = [];
+        pinned = limited = false;
+        ResetDiagnosis();
+    }
+
+    private void ResetDiagnosis()
+    {
         origin = null; reporter = null; current = null; id = Guid.Empty;
         warnings = []; targets = []; selected = baseline = baselineKey = notice = "";
-        pinned = verifying = stale = saved = hadIssue = false;
+        requireChoice = verifying = stale = saved = hadIssue = false;
         source = -1;
     }
     public void Dispose() { End(); disposed = true; }

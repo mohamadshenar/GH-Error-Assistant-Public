@@ -15,7 +15,7 @@ namespace GHErrorAssistant.GH2;
 [IoId("d7698c2b-5e26-4b75-9d71-9ab5203fbe6f")]
 public sealed class InspectNode : Component
 {
-    public InspectNode() : base(new Nomen("Inspect Node", "Connect an output to review its source and nearby upstream messages.", "Error Assistant", "Diagnostics", 0, Rank.Normal, "Inspect Node")) { }
+    public InspectNode() : base(new Nomen("Inspect Node", "Connect an output to review its source and nearby upstream messages.", "Error Assistant", "Diagnostics", 0, Rank.Hidden, "Inspect Node")) { }
     public InspectNode(IReader reader) : base(reader) { }
 
     protected override void AddInputs(InputAdder inputs) =>
@@ -41,7 +41,7 @@ public sealed class InspectNode : Component
         var operation = (type.Assembly.GetName().Name, type.Name);
         // A planar loop can be inclined. Avoid interpreting an open segment of a group as an open loop.
         if (operation == ("G2SurfaceComponents", "SurfaceFromBoundaries") && parameters.InputCount == 2 &&
-            Singleton(parameters.Input(0)) is Curve edge)
+            Singleton(parameters.Input(0)) is Curve edge && !OperationAdapter.Oversize(edge))
         {
             bool valid = edge.IsValid;
             bool? closed = valid ? edge.IsClosed : null;
@@ -136,8 +136,13 @@ public sealed class InspectNode : Component
                 if (node is Component component)
                 {
                     var ports = component.Parameters;
-                    var finding = CheckInputs(component, tolerance, reliable);
-                    if (finding != null) text.Append("  Input check · ").AppendLine(finding);
+                    var messages = component.State.Phase == Phase.Completed ? component.State.Data?.Messages : null;
+                    // A faulted operation can still have completed inputs. Never read failed outputs here.
+                    var finding = component.State.Phase is Phase.Completed or Phase.Faulted
+                        ? CheckInputs(component, tolerance, reliable) : null;
+                    finding ??= OperationAdapter.Evaluate(component,tolerance,
+                        messages?.WarningCount > 0 || messages?.ErrorCount > 0,-1,ref partial)?.Text;
+                    if (finding != null) text.Append("  Port check · ").AppendLine(finding);
                     if (ports.InputCount > 8 || ports.OutputCount > 8) partial = true;
                     for (int i = 0; i < Math.Min(8, ports.InputCount); i++)
                     {
