@@ -2,7 +2,7 @@ param([string]$ArchivePath)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-if (!$ArchivePath) { $ArchivePath = Join-Path $root 'artifacts/GHErrorAssistant-3.3.0-windows.zip' }
+if (!$ArchivePath) { $ArchivePath = Join-Path $root 'artifacts/GHErrorAssistant-3.4.0-windows.zip' }
 $candidate = Join-Path $root 'src/GHErrorAssistant/bin/Release/net10.0-windows/GHErrorAssistant.gha'
 $archive = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
 try {

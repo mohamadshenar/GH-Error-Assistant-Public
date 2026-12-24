@@ -27,6 +27,13 @@ namespace GHErrorAssistant
         private readonly Button locate = new Button { Text = "Locate Source", Enabled = false };
         private readonly Button locateError = new Button { Text = "Locate Error", Enabled = false };
         private readonly Button nextProblem = new Button { Text = "Investigate next error", Visible = false };
+        private readonly Button locateRhino = new Button {
+            Text = "Locate in Rhino", Visible = false, Enabled = false, Height = UiLayoutPolicy.ButtonHeight,
+            ToolTip = "Frame the verified Rhino reference for this selection."
+        };
+        private readonly DynamicLayout extraActions = new DynamicLayout { Spacing = new Size(0, UiLayoutPolicy.Gap), Visible = false };
+        private GrasshopperRhinoTarget rhinoTarget;
+        private Guid silentOwner;
         private TroubleshootingSession session;
         private VerificationSnapshot baseline => session?.Baseline;
         private Report baselineReport => session?.Report;
@@ -72,7 +79,7 @@ namespace GHErrorAssistant
         }
         private AssistantWindow()
         {
-            Title = "GH Error Assistant · 3.3";
+            Title = "GH Error Assistant · 3.4";
             ClientSize = new Size(UiLayoutPolicy.DefaultWidth, UiLayoutPolicy.DefaultHeight);
             MinimumSize = new Size(UiLayoutPolicy.MinimumWidth, UiLayoutPolicy.MinimumHeight);
             Padding = new Padding(UiLayoutPolicy.Inset);
@@ -80,8 +87,11 @@ namespace GHErrorAssistant
             begin.Text = "Investigate";
             brandImage = BrandAssets.CreateHeaderImage();
             var brand = new ImageView { Image = brandImage, Size = new Size(24, 24) };
+            extraActions.AddRow(locateRhino);
+            extraActions.AddRow(nextProblem);
+            locateRhino.Click += (s, e) => LocateInRhino();
             Content = AssistantSurface.Create(heading, brand, sessionHeader, messages, selectionNotice, detail,
-                verificationStatus, begin, continueSession, locateError, locate, checkAgain, nextProblem, technical, endSession, copy);
+                verificationStatus, begin, continueSession, locateError, locate, checkAgain, extraActions, technical, endSession, copy);
             detail.CopyTechnicalRequested = () => {
                 try { using (var cb = new Clipboard()) cb.Text = session?.Text() ?? (SelectedReport?.Text() ?? clipboardText); }
                 catch (Exception ex) { status = "Copy failed: " + ex.Message; ShowReport(); }
@@ -144,6 +154,7 @@ namespace GHErrorAssistant
         {
             if (cleanedUp) return;
             lifetime.Pause(); timer.Stop();
+            rhinoTarget = null; silentOwner = Guid.Empty;
             if (watchedDocument != null) watchedDocument.SolutionEnd -= SolutionEnded;
             watchedDocument = null; baselineDocument = null; reportDocument = null;
             session = null; detail.Session = null; detail.VerificationText = "";
@@ -156,6 +167,7 @@ namespace GHErrorAssistant
             if (cleanedUp) return;
             cleanedUp = true;
             lifetime.Terminate();
+            rhinoTarget = null; silentOwner = Guid.Empty;
             Rhino.RhinoApp.Closing -= RhinoClosing;
             timer.Stop(); timer.Elapsed -= Tick; timer.Dispose();
             if (watchedDocument != null) watchedDocument.SolutionEnd -= SolutionEnded;
@@ -206,9 +218,75 @@ namespace GHErrorAssistant
             locateError.Enabled = IsLiveNavigationTarget(reporting, DiagnosisNavigation.ReportingTarget(reporting));
             nextProblem.Visible = presentation.NextAction != null;
             nextProblem.Text = presentation.NextAction ?? "Investigate next error";
+            BindRhinoTarget();
             detail.Display(report, status);
         }
         private Report SelectedReport => messages.SelectedIndex >= 0 && messages.SelectedIndex < reports.Count ? reports[messages.SelectedIndex] : null;
+        private bool TryRhinoContext(out GH_Document doc, out Guid owner, out Guid focus)
+        {
+            doc = Instances.ActiveCanvas?.Document;
+            owner = focus = Guid.Empty;
+            if (cleanedUp || !lifetime.Active || updating || doc == null ||
+                doc.SolutionState == GH_ProcessStep.Process || Instances.ActiveCanvas.IsDisposed ||
+                Instances.DocumentEditor?.Visible != true) return false;
+            var reference = session == null ? reportDocument : baselineDocument;
+            if (reference == null || !reference.TryGetTarget(out var original) || !ReferenceEquals(original, doc))
+                return false;
+            var report = session?.DisplayReport ?? SelectedReport;
+            if (session != null && (session.ShowingHistoricalDiagnosis || session.CurrentUnavailable ||
+                !ReferenceEquals(watchedDocument, doc) ||
+                System.Threading.Interlocked.Read(ref solutionRevision) != lastRefreshRevision)) return false;
+            if (report == null)
+            {
+                if (session != null || silentOwner == Guid.Empty) return false;
+                owner = silentOwner;
+            }
+            else
+            {
+                if (report.DocumentId != doc.DocumentID || report.Context == null) return false;
+                owner = report.OwnerId;
+                focus = report.FocusInputId;
+            }
+            if (session != null) return true;
+            var selected = doc.SelectedObjects();
+            var root = doc.FindObject(owner, false);
+            return root != null && (report != null || selected.Count == 1) && selected.Contains(root);
+        }
+
+        private void BindRhinoTarget()
+        {
+            rhinoTarget = null;
+            try
+            {
+                if (TryRhinoContext(out var doc, out var owner, out var focus))
+                    rhinoTarget = GrasshopperRhinoTarget.Capture(doc, owner, focus);
+            }
+            catch (Exception) { rhinoTarget = null; }
+            locateRhino.Visible = locateRhino.Enabled = rhinoTarget != null;
+            extraActions.Visible = nextProblem.Visible || locateRhino.Visible;
+        }
+
+        private void LocateInRhino()
+        {
+            if (cleanedUp || !lifetime.Active) return;
+            string result = GrasshopperRhinoTarget.Unavailable;
+            try
+            {
+                if (rhinoTarget != null && TryRhinoContext(out var doc, out var owner, out var focus))
+                    result = rhinoTarget.Locate(doc, owner, focus);
+            }
+            catch (Exception) { result = GrasshopperRhinoTarget.Unavailable; }
+            if (result == GrasshopperRhinoTarget.Unavailable)
+            {
+                rhinoTarget = null;
+                locateRhino.Visible = locateRhino.Enabled = false;
+                extraActions.Visible = nextProblem.Visible;
+            }
+            if (session != null) session.LocateFeedback = result;
+            verificationStatus.Text = result;
+            verificationStatus.Visible = true;
+        }
+
         private void InspectSelectedProblem()
         {
             var report = SelectedReport; var doc = Instances.ActiveCanvas?.Document;
@@ -417,7 +495,8 @@ namespace GHErrorAssistant
                     var observation = !truncated && selected.Count == 1 && session == null
                         ? GrasshopperGeometry.SilentObservation(selected[0] as IGH_Component) : null;
                     Empty(state + "\nNo runtime warnings or errors in the inspected selection." +
-                        (observation == null ? "" : "\nData observation · " + observation));
+                        (observation == null ? "" : "\nData observation · " + observation),
+                        !truncated && selected.Count == 1 && session == null ? selected[0] : null);
                     return;
                 }
                 var previous = messages.SelectedIndex >= 0 && messages.SelectedIndex < reports.Count ? reports[messages.SelectedIndex] : null;
@@ -473,9 +552,15 @@ namespace GHErrorAssistant
                     target.Add(new Report { Name = name, Severity = level.ToString(), Message = message, OwnerId = ownerId, FocusInputId = focusId });
                 }
         }
-        private void Empty(string text)
+        private void Empty(string text, IGH_DocumentObject silentSelection = null)
         {
-            if (signature == text) return;
+            var doc = Instances.ActiveCanvas?.Document;
+            Guid id = silentSelection?.InstanceGuid ?? Guid.Empty;
+            if (signature == text && silentOwner == id && (id == Guid.Empty ||
+                (reportDocument != null && reportDocument.TryGetTarget(out var old) && ReferenceEquals(doc, old))))
+                return;
+            silentOwner = id;
+            if (id != Guid.Empty && doc != null) reportDocument = new WeakReference<GH_Document>(doc);
             signature = text; updating = true; reports.Clear(); messages.Items.Clear(); updating = false;
             status = text; clipboardText = ""; ShowReport();
             begin.Enabled = false;

@@ -1,7 +1,7 @@
-name: GH1 Windows preview checks
+name: GH1 Windows checks
 on:
   push:
-    branches: [v3-2-preview, v3-3-tree-diagnostics]
+    branches: [v3-2-preview, v3-3-tree-diagnostics, v3-4-model-and-tree]
 
   pull_request:
   workflow_dispatch:

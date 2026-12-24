@@ -2,7 +2,7 @@ param([string]$YakPath = 'C:/Program Files/Rhino 9/System/Yak.exe')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = $PSScriptRoot
-$zip = Join-Path $root 'artifacts/GHErrorAssistant-3.3.0-windows.zip'
+$zip = Join-Path $root 'artifacts/GHErrorAssistant-3.4.0-windows.zip'
 if (!(Test-Path -LiteralPath $zip)) { throw 'Build and verify the candidate Windows ZIP first.' }
 if (!(Test-Path -LiteralPath $YakPath)) { throw 'Rhino 9 Yak executable not found; no installation attempted.' }
 $stage = Join-Path $root ('artifacts/yak-staging/' + [Guid]::NewGuid().ToString('N'))
@@ -17,7 +17,7 @@ $generated = @(Get-ChildItem -LiteralPath $stage -Filter '*.yak' -File)
 if ($generated.Count -ne 1) { throw 'Expected exactly one newly generated package.' }
 # Yak infers rh8_19 from pinned API references, not the .NET 10 runtime requirement.
 # Narrow THIS NEW package to Rhino 9; never retag an existing published artifact.
-$output = Join-Path $root 'artifacts/gh-error-assistant-3.3.0-rh9_1-win.yak'
+$output = Join-Path $root 'artifacts/gh-error-assistant-3.4.0-rh9_1-win.yak'
 Copy-Item -LiteralPath $generated[0].FullName -Destination $output -Force
 $archive = [IO.Compression.ZipFile]::Open($output, [IO.Compression.ZipArchiveMode]::Update)
 try {

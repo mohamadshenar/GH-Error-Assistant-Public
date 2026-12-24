@@ -13,14 +13,21 @@ using Grasshopper2.Data.Meta;
 namespace GHErrorAssistant.GH2;
 
 // No SDK objects, geometry, or documents escape in these snapshots.
-internal sealed record GraphCandidate(Guid Id, string Name, string Finding, string Path, int Depth);
+internal sealed record GraphCandidate(Guid Id, string Name, string Finding, string Path, int Depth)
+{
+    internal int Focus { get; init; } = -1;
+}
 internal sealed record GraphReport(Guid Id, string Name, string Severity, string Finding, string Why,
     string Action, string Original, string Details, bool Partial, bool HasIssue, GraphCandidate[] Candidates, bool Fresh,
-    string SelectedKey = "");
+    string SelectedKey = "")
+{
+    internal int Focus { get; init; } = -1;
+}
 
 internal static class GraphReader
 {
-    const int MaxPorts = 12, MaxNodes = 48, MaxDepth = 12, MaxEdges = 96, MaxMessages = 32;
+    internal const int MaxPorts = 12;
+    const int MaxNodes = 48, MaxDepth = 12, MaxEdges = 96, MaxMessages = 32;
 
     internal static Document Active
     {
@@ -155,7 +162,9 @@ internal static class GraphReader
             return valid ? TreeItemState.Valid : TreeItemState.Invalid;
         }
 
-        void ScanTree(Grasshopper2.Data.ITree tree, string label, int index)
+        internal readonly TreeComparison Trees = new();
+
+        void ScanTree(Grasshopper2.Data.ITree tree, string label, int index, bool itemAccess)
         {
             // LeafCount preserves null slots. ItemCount would shift every index after a null.
             var portName = index == -1 ? label : label.Substring(index < -1 ? "Output ".Length : "Input ".Length);
@@ -164,14 +173,17 @@ internal static class GraphReader
             try
             {
                 bool more = true;
+                int sampled = 0;
                 for (int b = 0; b < tree.PathCount && more; b++)
                 {
-                    if (treeBudget.ElapsedMilliseconds >= 12) { scan.Limit(); break; }
+                    if (b >= TreeDiagnostics.MaxBranches || treeBudget.ElapsedMilliseconds >= 12) { scan.Limit(); break; }
                     var twig = tree.Twigs[b];
                     if (!scan.Branch(tree.Paths[b].ToString(), twig.LeafCount)) break;
                     for (int i = 0; i < twig.LeafCount; i++)
                     {
-                        if (treeBudget.ElapsedMilliseconds >= 12) { scan.Limit(); more = false; break; }
+                        if (sampled >= TreeDiagnostics.MaxItems || treeBudget.ElapsedMilliseconds >= 12)
+                        { scan.Limit(); more = false; break; }
+                        sampled++;
                         var state = tree.NullAt(b,i) ? TreeItemState.Null : Classify(twig.ItemAt(i));
                         if (!scan.Item(i,state)) { more = false; break; }
                     }
@@ -180,6 +192,7 @@ internal static class GraphReader
             catch (Exception) { scan.Limit(); }
             finally { treeBudget.Stop(); }
             Partial |= scan.Partial;
+            if (index != -1) Trees.Add(scan,itemAccess);
             if (scan.Details.Length > 0) Details.Append(" · ").Append(scan.Details);
             if (scan.HasIssue && !Observations.ContainsKey(index))
             {
@@ -188,7 +201,7 @@ internal static class GraphReader
             }
         }
 
-        internal void Read(IDocumentObject obj, string label, int index, bool messagesOnly)
+        internal void Read(IDocumentObject obj, string label, int index, bool messagesOnly, bool compareTrees = false)
         {
             var state = obj.State;
             var phase = state.Phase;
@@ -249,7 +262,7 @@ internal static class GraphReader
                         Details.Append(" · ").Append(observation);
                     }
                 }
-                if (tree != null) ScanTree(tree,label,index);
+                if (tree != null) ScanTree(tree,label,index,port.Access == Access.Item || (compareTrees && port.Access == Access.Tree));
                 Reference(tree,label,index);
             }
             var msgs = data.Messages;
@@ -270,12 +283,22 @@ internal static class GraphReader
         if (obj is Component c)
         {
             var p = c.Parameters;
+            // GH2 Division receives whole trees even for element-wise numeric operations.
+            // Compare layouts only. Do not infer how the solver paired items.
+            var type = c.GetType();
+            bool compareTrees = !messagesOnly && type.Name == "Division" &&
+                type.Assembly.GetName().Name == "G2MathsComponents" && p.InputCount == 2;
             facts.Partial |= p.InputCount > MaxPorts || p.OutputCount > MaxPorts;
             for (int i=0; i<Math.Min(MaxPorts,p.InputCount); i++)
-                facts.Read(p.Input(i),$"Input {i+1} · " + Label(p.Input(i)),i,messagesOnly);
+                facts.Read(p.Input(i),$"Input {i+1} · " + Label(p.Input(i)),i,messagesOnly,compareTrees);
             for (int i=0; i<Math.Min(MaxPorts,p.OutputCount); i++)
                 if (via == null || ReferenceEquals(via,p.Output(i)))
-                    facts.Read(p.Output(i),$"Output {i+1} · " + Label(p.Output(i)),-2-i,messagesOnly);
+                    facts.Read(p.Output(i),$"Output {i+1} · " + Label(p.Output(i)),-2-i,messagesOnly,compareTrees);
+            if (!messagesOnly && facts.Fresh)
+            {
+                var comparison = facts.Trees.Describe();
+                if (!string.IsNullOrEmpty(comparison)) facts.Details.AppendLine(comparison);
+            }
             if (!messagesOnly && facts.Fresh && p.Inputs.Take(MaxPorts).All(input => input.State.Phase == Phase.Completed))
                 facts.Hint = InspectNode.CheckInputs(c,tolerance,false);
         }
@@ -366,7 +389,7 @@ internal static class GraphReader
                     var issue = (m == null || m.Input == -1 ? facts.Hint : null) ?? result?.Text ??
                         (m == null ? facts.ValueObservation : m.Port+" · "+m.Severity+" "+m.Text);
                     if (!string.IsNullOrWhiteSpace(issue))
-                        candidates.Add(new GraphCandidate(obj.InstanceId,Label(obj),issue,path,depth));
+                        candidates.Add(new GraphCandidate(obj.InstanceId,Label(obj),issue,path,depth) { Focus = m?.Input ?? -1 });
                     Follow(obj,depth+1,path,-1);
                 }
                 catch (Exception) { partial=true; }
@@ -412,7 +435,7 @@ internal static class GraphReader
             return new GraphReport(root.InstanceId,name,first.Fresh ? notice?.Severity ?? (issueHere || candidates.Count>0 ? "Check" : partial ? "Incomplete" : "Clear") : "Pending",
                 finding,why,action,first.Fresh ? notice?.Text ?? "" : "",details.ToString(),partial,
                 first.Fresh && (issueHere || candidates.Count>0),candidates.ToArray(),first.Fresh,
-                first.Fresh ? notice?.Key ?? "" : "");
+                first.Fresh ? notice?.Key ?? "" : "") { Focus = notice?.Input ?? -1 };
         }
         catch (Exception) { return null; }
     }

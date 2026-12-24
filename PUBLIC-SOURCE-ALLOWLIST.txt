@@ -32,6 +32,7 @@ src/GHErrorAssistant.GH2/InspectNode.cs
 src/GHErrorAssistant.GH2/InspectPlanePoints.cs
 src/GHErrorAssistant.GH2/OperationAdapter.cs
 src/GHErrorAssistant.GH2/README.md
+src/GHErrorAssistant.GH2/RhinoReference.cs
 src/GHErrorAssistant.GH2/ToleranceNote.cs
 src/GHErrorAssistant/AssistantComponent.cs
 src/GHErrorAssistant/AssistantLifecycle.cs
@@ -58,6 +59,7 @@ src/GHErrorAssistant/GrasshopperBoundary.cs
 src/GHErrorAssistant/GrasshopperDependencyReader.cs
 src/GHErrorAssistant/GrasshopperGeometry.cs
 src/GHErrorAssistant/GrasshopperReferences.cs
+src/GHErrorAssistant/GrasshopperRhinoTarget.cs
 src/GHErrorAssistant/GrasshopperTreeInspection.cs
 src/GHErrorAssistant/GrasshopperTutorContext.cs
 src/GHErrorAssistant/GrasshopperVerification.cs
@@ -71,7 +73,9 @@ src/GHErrorAssistant/RepairVerification.cs
 src/GHErrorAssistant/ReportLayoutLifetime.cs
 src/GHErrorAssistant/ReportPresentation.cs
 src/GHErrorAssistant/ReportView.cs
+src/GHErrorAssistant/RhinoTarget.cs
 src/GHErrorAssistant/SolutionRefreshGate.cs
+src/GHErrorAssistant/TreeComparison.cs
 src/GHErrorAssistant/TreeDiagnostics.cs
 src/GHErrorAssistant/TroubleshootingSession.cs
 src/GHErrorAssistant/TutorExplanation.cs
@@ -103,6 +107,7 @@ tests/GHErrorAssistant.Tests/Reliability24Tests.cs
 tests/GHErrorAssistant.Tests/Reliability25Tests.cs
 tests/GHErrorAssistant.Tests/Reliability26Tests.cs
 tests/GHErrorAssistant.Tests/ReportLayoutLifetimeTests.cs
+tests/GHErrorAssistant.Tests/TreeComparisonTests.cs
 tests/GHErrorAssistant.Tests/TreeDiagnosticsTests.cs
 tests/GHErrorAssistant.Tests/TutorTests.cs
 tests/GHErrorAssistant.Tests/UiLayout31Tests.cs

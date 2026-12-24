@@ -25,13 +25,16 @@ namespace GHErrorAssistant
                 CaptureTrees(component, snapshot, Stopwatch.StartNew());
                 if (snapshot.TreeIssues.Count > 0)
                     return snapshot.TreeIssues[0].Finding + " Check this branch before using the result. Item numbering starts at zero.";
-                if (GeometryInspection.Identify(component.ComponentGuid, component.GetType().Assembly.GetName().Name) == null ||
-                    component.Params.Output.Count == 0) return null;
-                var first = component.Params.Output[0];
-                if (!NativeParameter(first) || first.VolatileDataCount != 0) return null;
-                snapshot = Capture(component);
-                var observation = OperationChecks.Evaluate(snapshot.Operation, snapshot.Inputs, snapshot.Outputs, false);
-                return observation == null ? null : "No items on the first output. " + observation.Text;
+                if (GeometryInspection.Identify(component.ComponentGuid, component.GetType().Assembly.GetName().Name) != null &&
+                    component.Params.Output.Count > 0 && NativeParameter(component.Params.Output[0]) &&
+                    component.Params.Output[0].VolatileDataCount == 0)
+                {
+                    var evidence = Capture(component);
+                    var observation = OperationChecks.Evaluate(evidence.Operation, evidence.Inputs, evidence.Outputs, false);
+                    if (observation != null) return "No items on the first output. " + observation.Text;
+                }
+                if (!string.IsNullOrEmpty(snapshot.Comparison)) return snapshot.Comparison;
+                return snapshot.Partial ? "Only part of the data could be checked. Uninspected items remain unknown." : null;
             }
             catch (Exception) { return null; }
         }
@@ -127,7 +130,10 @@ namespace GHErrorAssistant
         // Alternate sides so a large input does not exhaust the entire sample.
         private static void CaptureTrees(IGH_Component component, GeometrySnapshot snapshot, Stopwatch clock)
         {
+            var comparison = new TreeComparison();
             int remaining = 1024;
+            if (component.Params.Input.Count > MaxInputs || component.Params.Output.Count > MaxInputs)
+                snapshot.Partial = true;
             for (int i = 0; i < MaxInputs; i++)
                 for (int side = 0; side < 2; side++)
                 {
@@ -137,9 +143,14 @@ namespace GHErrorAssistant
                     if (remaining == 0 || clock.ElapsedMilliseconds >= MaxMilliseconds)
                     { snapshot.Partial = true; return; }
                     var port = ports[i];
-                    if (!NativeParameter(port)) { snapshot.Partial = true; continue; }
+                    if (!NativeParameter(port))
+                    {
+                        snapshot.Partial = true;
+                        snapshot.TreeRows.Add($"{(output ? "Output" : "Input")} {i+1}: custom parameter data not inspected.");
+                        continue;
+                    }
                     var data = port.VolatileData;
-                    var scan = new TreeDiagnostics(port.Name, output, data.PathCount, data.DataCount);
+                    var scan = new TreeDiagnostics(TreeDiagnostics.PortName(i, port.Name), output, data.PathCount, data.DataCount);
                     try
                     {
                         int local = TreeDiagnostics.MaxItems;
@@ -160,11 +171,14 @@ namespace GHErrorAssistant
                         }
                     }
                     catch (Exception) { scan.Limit(); }
+                    comparison.Add(scan, port.Access == GH_ParamAccess.item);
                     snapshot.Partial |= scan.Partial;
                     if (scan.HasIssue)
                         snapshot.TreeIssues.Add((port.InstanceGuid, port.Name + (output ? " output" : " input"), scan.Finding));
                     if (!string.IsNullOrEmpty(scan.Details)) snapshot.TreeRows.Add(scan.Details);
                 }
+            snapshot.Comparison = comparison.Describe();
+            if (!string.IsNullOrEmpty(snapshot.Comparison)) snapshot.TreeRows.Insert(0, snapshot.Comparison);
         }
 
         private static TreeItemState Classify(object item)
@@ -180,7 +194,7 @@ namespace GHErrorAssistant
                 GH_Brep brep => brep.Value, GH_Mesh mesh => mesh.Value, _ => null
             };
             if (shape != null && Large(shape)) return TreeItemState.Unknown;
-            if (shape == null && item is not (GH_Point or GH_Vector or GH_Number or GH_Integer or GH_String or GH_Boolean))
+            if (shape == null && item is not (GH_Point or GH_Vector or GH_Plane or GH_Number or GH_Integer or GH_String or GH_Boolean))
                 return TreeItemState.Unknown;
             return goo.IsValid ? TreeItemState.Valid : TreeItemState.Invalid;
         }

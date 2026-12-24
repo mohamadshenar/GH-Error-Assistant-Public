@@ -24,6 +24,7 @@ namespace GHErrorAssistant.Core
         public readonly Dictionary<int,string> Expected = new();
         public readonly Dictionary<int,Guid> PortIds = new();
         public string Operation;
+        public string Comparison = "";
         public readonly List<string> TreeRows = new();
         public readonly List<(Guid Id, string Location, string Finding)> TreeIssues = new();
 

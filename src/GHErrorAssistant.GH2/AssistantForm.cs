@@ -10,6 +10,8 @@ internal sealed record AssistantPage(string Status, string Title, string Why, st
     bool CanCheck, bool CanBack, string[] Warnings, int WarningIndex, string CopyReport)
 {
     internal string[] Reporters { get; init; } = [];
+    internal bool CanLocateRhino { get; init; }
+    internal bool RhinoSource { get; init; }
     internal int ReporterIndex { get; init; } = -1;
 }
 
@@ -26,6 +28,7 @@ internal sealed class AssistantForm : Form
     private readonly CheckBox details = new() { Text = "Advanced details" };
     private readonly Button locate = new() { Text = "Locate Error" };
     private readonly Button upstream = new() { Text = "Locate Source" };
+    private readonly Button rhino = new() { Text = "Locate in Rhino", Enabled = false };
     private readonly Button check = new() { Text = "Check Again" };
     private readonly Button back = new() { Text = "Back to Diagnosis" };
     private readonly Button end = new() { Text = "End session" };
@@ -58,11 +61,12 @@ internal sealed class AssistantForm : Form
                 new TableRow(Pair(locate, upstream)),
                 new TableRow(Pair(check, back)),
                 new TableRow(Pair(details, copy)),
-                new TableRow(end)
+                new TableRow(Pair(rhino, end))
             }
         };
         locate.Click += (_, _) => UpdatePage(session.LocateError);
         upstream.Click += (_, _) => UpdatePage(session.LocateSource);
+        rhino.Click += (_, _) => UpdatePage(session.LocateRhino);
         check.Click += (_, _) => UpdatePage(session.CheckAgain);
         back.Click += (_, _) => UpdatePage(session.Back);
         end.Click += (_, _) => UpdatePage(session.End);
@@ -165,6 +169,11 @@ internal sealed class AssistantForm : Form
             if (status.ToolTip != next.Status) status.ToolTip = next.Status;
             locate.Enabled = next.CanLocateError;
             upstream.Enabled = next.CanLocateSource;
+            rhino.Enabled = next.CanLocateRhino;
+            var tooltip = !rhino.Enabled ? "Requires one verified Rhino reference in the active model." :
+                next.RhinoSource ? "Select and frame the possible source’s referenced Rhino object." :
+                "Select and frame the reporting component’s referenced Rhino object.";
+            if (rhino.ToolTip != tooltip) rhino.ToolTip = tooltip;
             check.Enabled = next.CanCheck;
             back.Enabled = next.CanBack;
             copy.Enabled = !string.IsNullOrEmpty(next.CopyReport);
@@ -175,7 +184,7 @@ internal sealed class AssistantForm : Form
             page = null;
             status.Text = "Inspection unavailable";
             body.Text = "Check the active GH2 document and selection.";
-            locate.Enabled = upstream.Enabled = check.Enabled = back.Enabled = copy.Enabled = false;
+            locate.Enabled = upstream.Enabled = rhino.Enabled = check.Enabled = back.Enabled = copy.Enabled = false;
             reporters.Enabled = warnings.Enabled = sources.Enabled = false;
         }
         finally { busy = false; }

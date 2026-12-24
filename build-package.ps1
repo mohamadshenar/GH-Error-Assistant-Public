@@ -1,13 +1,13 @@
 param([string]$GhaPath, [string]$SourceCommit, [string]$ExpectedSha256)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$version = '3.3.0'
+$version = '3.4.0'
 if (!$GhaPath) { $GhaPath = Join-Path $root 'src/GHErrorAssistant/bin/Release/net10.0-windows/GHErrorAssistant.gha' }
 if (!(Test-Path -LiteralPath $GhaPath)) { throw 'Build Release before packaging.' }
 $hash = (Get-FileHash -LiteralPath $GhaPath -Algorithm SHA256).Hash
 if ($ExpectedSha256 -and $hash -ne $ExpectedSha256) { throw 'Candidate hash mismatch.' }
 $metadata = [Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path -LiteralPath $GhaPath))
-if ($metadata.FileVersion -ne '3.3.0.0' -or ($metadata.ProductVersion -split '\+', 2)[0] -ne $version) { throw 'Unexpected candidate version.' }
+if ($metadata.FileVersion -ne '3.4.0.0' -or ($metadata.ProductVersion -split '\+', 2)[0] -ne $version) { throw 'Unexpected candidate version.' }
 if (!$SourceCommit) { $SourceCommit = $env:GITHUB_SHA }
 if (!$SourceCommit) { $SourceCommit = (git -C $root rev-parse HEAD).Trim(); if ($LASTEXITCODE) { throw 'Source commit unavailable.' } }
 if ($SourceCommit -notmatch '^[a-fA-F0-9]{40}$') { throw 'A full source commit SHA is required.' }

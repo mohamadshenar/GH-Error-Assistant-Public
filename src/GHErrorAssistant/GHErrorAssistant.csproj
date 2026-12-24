@@ -5,8 +5,8 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>GHErrorAssistant</AssemblyName>
     <Version>$(GHAssistantBuildVersion)</Version>
-    <AssemblyVersion>3.3.0.0</AssemblyVersion>
-    <FileVersion>3.3.0.0</FileVersion>
+    <AssemblyVersion>3.4.0.0</AssemblyVersion>
+    <FileVersion>3.4.0.0</FileVersion>
     <Deterministic>true</Deterministic>
     <PathMap>$(MSBuildProjectDirectory)=/_/GHErrorAssistant</PathMap>
     <RhinoSdkPath Condition="'$(RhinoSdkPath)' == '' and Exists('C:\Program Files\Rhino 8\System\RhinoCommon.dll')">C:\Program Files\Rhino 8</RhinoSdkPath>

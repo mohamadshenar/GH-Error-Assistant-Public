@@ -12,6 +12,8 @@ internal sealed class AssistantSession : IDisposable
     private WeakReference<IDocumentObject> reporter;
     private WeakReference<IDocumentObject>[] targets = [];
     private GraphReport current;
+    private RhinoReference rhino;
+    private bool explicitSource, rhinoSource;
     private string[] warnings = [];
     private string selected, baseline, baselineKey, notice;
     private Guid id;
@@ -64,6 +66,8 @@ internal sealed class AssistantSession : IDisposable
         if (targets.Length > 0 && (previouslySelected == Guid.Empty && !requireChoice)) source = 0;
         requireChoice = source < 0 && targets.Length > 0;
         stale = false;
+        if (previouslySelected == Guid.Empty) explicitSource = false;
+        CaptureRhino(doc,item);
         notice = "";
     }
 
@@ -72,6 +76,22 @@ internal sealed class AssistantSession : IDisposable
         item = null;
         return source >= 0 && source < targets.Length && targets[source].TryGetTarget(out item)
             && Live(doc,item,current.Candidates[source].Id);
+    }
+
+    private void CaptureRhino(Document doc, IDocumentObject root)
+    {
+        rhino = null;
+        rhinoSource = false;
+        if (requireChoice || stale || current == null) return;
+        if (source >= 0)
+        {
+            if (!HasSource(doc,out var upstream)) return;
+            rhino = RhinoReference.Capture(upstream,current.Candidates[source].Focus);
+            rhinoSource = rhino != null;
+            // Never silently fall back to another target after an explicit choice.
+            if (explicitSource || rhinoSource) return;
+        }
+        rhino = RhinoReference.Capture(root,current.Focus);
     }
 
     // Keep a bounded weak selection while Locate changes canvas selection. Switching
@@ -176,15 +196,25 @@ internal sealed class AssistantSession : IDisposable
         }
         if (requireChoice) action = "The last source changed. Choose a current source to locate.";
         if (!string.IsNullOrEmpty(notice)) status = notice;
-        return new(status,title,why,action,details,candidates,source,true,HasSource(doc,out _),true,verifying,
-            warnings, Array.IndexOf(warnings,c.SelectedKey), string.Join("\n",status,title,why,action,details));
+        bool available = HasSource(doc,out _);
+        bool canLocateRhino = rhino != null && (source < 0 || available) && rhino.Target.IsLive();
+        return new(status,title,why,action,details,candidates,source,true,available,true,verifying,
+            warnings, Array.IndexOf(warnings,c.SelectedKey), string.Join("\n",status,title,why,action,details))
+        {
+            CanLocateRhino = canLocateRhino,
+            RhinoSource = rhinoSource
+        };
     }
 
     internal void Choose(int index)
     {
         if (index < 0 || index >= targets.Length) return;
         source = index;
+        explicitSource = true;
         requireChoice = false;
+        rhino = null;
+        if (Resolve(out var doc,out var root) && root.State.RelevantId == last &&
+            doc.Solution.State.Phase == SolutionPhase.Completed) CaptureRhino(doc,root);
         notice = "";
     }
 
@@ -213,6 +243,30 @@ internal sealed class AssistantSession : IDisposable
         baselineKey = current.SelectedKey;
         hadIssue = current.HasIssue;
     }
+    internal void LocateRhino()
+    {
+        notice = "Rhino reference unavailable. Check the model and inputs.";
+        if (rhino == null || current == null || stale || !Resolve(out var doc,out var root) ||
+            doc.Solution.State.Phase != SolutionPhase.Completed || root.State.RelevantId != last ||
+            (!pinned && !GraphReader.Selected(doc).Any(x => ReferenceEquals(root,x)))) return;
+        var now = GraphReader.Capture(doc,root,selected);
+        if (now == null || !now.Fresh || now.SelectedKey != current.SelectedKey || now.Focus != current.Focus) return;
+        var item = root;
+        int focus = now.Focus;
+        if (source >= 0)
+        {
+            if (!HasSource(doc,out var upstream)) return;
+            var candidate = now.Candidates.FirstOrDefault(x => x.Id == upstream.InstanceId);
+            if (candidate == null || candidate.Focus != current.Candidates[source].Focus) return;
+            if (rhinoSource) { item = upstream; focus = candidate.Focus; }
+        }
+        var fresh = RhinoReference.Capture(item,focus);
+        if (!rhino.Matches(fresh) ||
+            !Live(doc,root,id) || !Live(doc,item,item.InstanceId) || root.State.RelevantId != last ||
+            doc.Solution.State.Phase != SolutionPhase.Completed) return;
+        notice = rhino.Target.Locate();
+    }
+
     internal void LocateError() => Navigate(false);
     internal void LocateSource() => Navigate(true);
     private void Navigate(bool upstream)
@@ -249,6 +303,7 @@ internal sealed class AssistantSession : IDisposable
     private void ResetDiagnosis()
     {
         origin = null; reporter = null; current = null; id = Guid.Empty;
+        rhino = null; rhinoSource = explicitSource = false;
         warnings = []; targets = []; selected = baseline = baselineKey = notice = "";
         requireChoice = verifying = stale = saved = hadIssue = false;
         source = -1;

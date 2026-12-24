@@ -4,6 +4,7 @@
     <Compile Include="../../src/GHErrorAssistant/GeometryRules.cs" Link="GeometryRules.cs" />
     <Compile Include="../../src/GHErrorAssistant/OperationChecks.cs" Link="OperationChecks.cs" />
     <Compile Include="../../src/GHErrorAssistant/TreeDiagnostics.cs" Link="TreeDiagnostics.cs" />
+    <Compile Include="../../src/GHErrorAssistant/TreeComparison.cs" Link="TreeComparison.cs" />
     <Compile Include="../../src/GHErrorAssistant/GeometryInspection.cs" Link="GeometryInspection.cs" />
     <Compile Include="../../src/GHErrorAssistant/BoundaryAdvice.cs" Link="BoundaryAdvice.cs" />
     <Compile Include="../../src/GHErrorAssistant/UiLayoutPolicy.cs" Link="UiLayoutPolicy.cs" />

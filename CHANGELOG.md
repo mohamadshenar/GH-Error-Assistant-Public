@@ -1,3 +1,7 @@
+## 3.4.0
+
+Locate verified Rhino references and compare bounded input and output tree layouts in GH1 and GH2.
+
 # GH Error Assistant 3.3.0
 
 For Rhino 9.1+ on Windows with .NET 10. One PackageManager installation of gh-error-assistant includes GH1 and GH2. Restart Rhino and choose Error Assistant → Open Assistant.
